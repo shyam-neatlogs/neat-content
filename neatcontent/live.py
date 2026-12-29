@@ -22,6 +22,7 @@ log_ = logging.getLogger("neatcontent.live")
 EVERY = 4.0        # seconds between edits: Slack allows about 50 a minute for the whole app
 LOG_LINES = 6
 WAIT, NOW, DONE, FAILED = "wait", "now", "done", "failed"
+KEPT = "kept from before"  # the note of a part that was there already
 ICON = {WAIT: ":white_small_square:", NOW: ":hourglass_flowing_sand:", DONE: ":white_check_mark:", FAILED: ":warning:"}
 
 
@@ -126,6 +127,8 @@ class Message(Watch):
                         t = f"{clock(now - p['from'])} so far" if p["state"] == NOW else clock(p["took"]) if p["state"] in (DONE, FAILED) and p["took"] >= 1 else ""
                         tail = ", ".join(x for x in (p["note"], t) if x)
                         rows.append(f"\u2003\u2003{ICON[p['state']]} {safe(p['label'])[:90]}" + (f"   _{tail}_" if tail else ""))
+                elif s["state"] == DONE and parts and all(p["note"] == KEPT for p in parts):
+                    rows.append(f"{ICON[DONE]} {s['name']}   _{KEPT}_")
                 elif s["state"] == DONE:
                     rows.append(f"{ICON[DONE]} {s['name']}{count}" + (f"   _{clock(s['took'])}_" if s["took"] >= 1 else ""))
                 else:
