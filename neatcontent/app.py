@@ -20,7 +20,7 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
-from . import briefs, camera, choices, crew, edit, engine, feedback, film, jobs, learn, mcp, personas, progress, slackui, suggestions
+from . import briefs, camera, choices, crew, edit, engine, feedback, film, jobs, learn, mcp, personas, progress, slackui, suggestions, taste
 from .store import Store
 
 log = logging.getLogger("neatcontent")
@@ -330,13 +330,22 @@ class Bot:
             kwargs = {"runner": self.runner} if self.runner else {}
             scripted = job.kind in ("brief", "internal", "analysis", "suggestion")
             context = "" if scripted and (job.ts == job.thread or job.kind == "suggestion") else self.context(job)
-            notes, clip = "", None
+            notes, clip, hooks = "", None, None
             if not scripted and camera.wanted(self.home, job):
                 clip = camera.record(self, job, context, path)
             if not scripted and not clip:
                 notes = film.who_is_there(self.home, job.user, job.user_name) + crew.scout(job, self.home, context, path, self.runner)
+                hooks = crew.hooks(self, job, context, notes, path)
+            if hooks:  # nothing is recorded or planned before they pick
+                clip = jobs.Result(ok=True, reply=hooks.pop("reply"), seconds=time.monotonic() - started)
+            elif not scripted and not clip:
+                if jobs.FILM_ASK.search(job.text) or (jobs.thread_dir(job, self.home) / "hooks.json").exists():
+                    notes += taste.of(self, job.user)
                 notes += camera.for_film(self, job, crew.recordings(job, self.home) or camera.again(self.home, job), path)
             result = clip or jobs.run_job(job, self.home, context=context, progress=path, notes=notes, **kwargs)
+            plan = None if clip or job.kind in ("brief", "suggestion", "analysis", "internal") else film.plan_in(self, job, result)
+            if plan and not (result.out_dir / "change.json").exists():
+                plan = film.better(self, job, result, plan, path)
             done.set()
             watcher.join(timeout=5)
             key = f"{job.channel}:{job.ts or job.thread}"
@@ -345,17 +354,17 @@ class Bot:
                 return result  # not for us: say nothing
             if clip:
                 ui.finish(progress.read(path), result.reply, result.ok, time.monotonic() - started, "", False)
-                self.deliver(job, result, {})
+                self.deliver(job, result, hooks or {})
                 return result
             if job.kind in ("analysis", "internal"):
                 ui.finish(progress.read(path), result.reply, result.ok, time.monotonic() - started, "", False)
                 if job.kind == "internal":  # a long spec is a file, and it may ask something first
                     self.deliver(job, result, choices.load(result.out_dir) if result.out_dir else {})
                 return result
-            plan = None if job.kind in ("brief", "suggestion") else film.plan_in(self, job, result)
             if plan:
                 ui.finish(progress.read(path), result.reply, True, time.monotonic() - started, "", False)
                 film.show_plan(self, job, result, plan)
+                self.offer_rules(job, choices.load(result.out_dir))
                 return result
             doc = choices.load(result.out_dir) if result.out_dir else {}
             options = bool(doc.get("choices") or doc.get("questions"))  # a pick between drafts comes first; the verdict buttons after it
@@ -431,16 +440,7 @@ class Bot:
                     file_ids[f.get("name") or f.get("title")] = f["id"]
             except Exception as error:
                 log.warning("private upload failed: %s", slackui._err(error))
-        rules = [] if job.company or job.kind == "suggestion" else doc.get("remember")
-        for rule in rules or []:  # a lasting preference they stated: saved only if they confirm
-            try:
-                rule_id = self.store.add_rule(job.user, rule, job.channel, job.thread)  # waits as a question
-                self.client.chat_postMessage(**({"channel": job.user} if engine.enabled() and not job.channel.startswith("D") else
-                                                {"channel": job.channel, "thread_ts": job.thread}),
-                                             text=f"Remember this for next time? {rule}",
-                                             blocks=feedback.remember_blocks(rule_id, rule))
-            except Exception as error:
-                log.warning("remember question refused: %s", slackui._err(error))
+        self.offer_rules(job, doc)
         if doc.get("questions"):
             text, blocks = choices.ask(doc["questions"], job.user)
             self.client.chat_postMessage(channel=job.channel, thread_ts=job.thread, text=text, blocks=blocks)
@@ -464,6 +464,19 @@ class Bot:
                     log.warning("upload failed: %s", slackui._err(error))
             blocks = [b for b in blocks if b.get("type") != "image"]
             self.client.chat_postMessage(channel=job.channel, thread_ts=job.thread, text=text, blocks=blocks)
+
+    def offer_rules(self, job: jobs.Job, doc: dict) -> None:
+        """A lasting wish they stated comes back as a question. Only their own press saves it."""
+        rules = [] if job.company or job.kind == "suggestion" else doc.get("remember")
+        for rule in rules or []:  # a lasting preference they stated: saved only if they confirm
+            try:
+                rule_id = self.store.add_rule(job.user, rule, job.channel, job.thread)  # waits as a question
+                self.client.chat_postMessage(**({"channel": job.user} if engine.enabled() and not job.channel.startswith("D") else
+                                                {"channel": job.channel, "thread_ts": job.thread}),
+                                             text=f"Remember this for next time? {rule}",
+                                             blocks=feedback.remember_blocks(rule_id, rule))
+            except Exception as error:
+                log.warning("remember question refused: %s", slackui._err(error))
 
     def on_choice(self, body: dict) -> None:
         """A click on a choice button: mark it picked, then start the next round in the same thread."""
@@ -548,6 +561,7 @@ class Bot:
                 return
         if aid == feedback.APPROVE:
             self.store.event(user, channel, thread, job_key, "approve")
+            film.liked(self, user, channel, thread, job_key)
             learned = self.learn_from_approval(user, name, channel, thread, job_key)
             replace(f":white_check_mark: Approved by {name}" + (". I saved what changed from my first draft." if learned else ""))
         elif aid == feedback.LIKE:
@@ -555,6 +569,7 @@ class Bot:
             folder = jobs.persona_dir(self.home, user)
             for d in [d for d in self.store.drafts(user, channel, thread) if folder and d["job"] == job_key]:
                 personas.save_liked(folder, d["platform"], f"{channel}-{job_key}", d["body"])
+            film.liked(self, user, channel, thread, job_key)
             replace(f"{name} liked this", feedback.liked(message.get("blocks")))
         elif aid == feedback.REVISE:
             self.follow(channel, thread)

@@ -184,7 +184,7 @@ class CrewTests(Base):
         self.assertIn("incident.jpg", got)
         for bad in ("made up", "bad (", "film.md"):
             self.assertNotIn(bad, got)
-        self.assertEqual(crew.scout(job, self.home, "", None, self.crew(answer)), "")  # once a thread
+        self.assertEqual(crew.scout(job, self.home, "", None, mock.Mock(side_effect=AssertionError("it looks once a thread"))), got)  # and what it found stays until the film is planned
         self.assertFalse(crew.wanted(self.home, "make a video please"))
         self.assertFalse(crew.wanted(self.home, "write a post about alerts"))
 

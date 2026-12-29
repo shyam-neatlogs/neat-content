@@ -139,7 +139,7 @@ class CameraTests(Base):
         self.assertIn("Hello", out.reply)
 
     def test_the_scout_asks_the_camera_and_the_writer_hears_of_it(self):
-        with mock.patch.object(camera.edit, "contact_sheet"):
+        with mock.patch.object(camera.edit, "contact_sheet"), mock.patch.dict(os.environ, {"NEATCONTENT_HOOKS": "0"}):  # as after the pick of an opening
             self.say("make a film about alerts", {"facts": [{"fact": "Alerts go to Slack", "page": "company.md"}], "screens": [], "web": [{"fact": "People skip ads", "link": "https://x.example/a"}, {"fact": "bad", "link": "file:///etc/passwd"}],
                                                    "record": [{"name": "New alert", "goal": "Show the alert types"}]}, GO, {"finish": True, "say": "The five types."})
         folder = jobs.thread_dir(jobs.Job(channel="C1", thread="100.1", user="U1", text=""), self.home)

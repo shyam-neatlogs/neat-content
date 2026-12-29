@@ -190,6 +190,41 @@ class FilmTests(unittest.TestCase):
                 filmkit.draw("x", "16:9", self.home / "no.png")
         self.assertFalse((self.home / "no.png").exists())
 
+    def test_with_our_google_key_a_drawing_moves_through_google_and_comes_back_silent(self):
+        import io
+        still, folder, sent = self.home / "still.png", self.home / "film", []
+        subprocess.run(["ffmpeg", "-loglevel", "error", "-f", "lavfi", "-i", "color=red:s=64x36:d=1", "-f", "lavfi", "-i", "sine=d=1", "-shortest",
+                        "-pix_fmt", "yuv420p", str(self.home / "theirs.mp4")], check=True)
+        from PIL import Image
+        Image.new("RGB", (8, 8)).save(still)
+        states = iter(["PROCESSING", "ACTIVE"])
+
+        def answer(req, timeout=0):
+            sent.append(req)
+            if req.full_url.endswith("alt=media"):
+                return io.BytesIO((self.home / "theirs.mp4").read_bytes())
+            if "/files/" in req.full_url:
+                return io.BytesIO(json.dumps({"state": next(states)}).encode())
+            uri = "https://generativelanguage.googleapis.com/v1beta/files/abc-1:download?alt=media"
+            return io.BytesIO(json.dumps({"status": "completed", "steps": [{"type": "model_output", "content": [{"type": "video", "uri": uri}]}]}).encode())
+        shot = {"n": 1, "kind": "action", "seconds": 3, "see": "He runs", "camera": "push in"}
+        with mock.patch.dict(os.environ, {"GOOGLE_API_KEY": "g-secret"}), mock.patch.object(filmkit.urllib.request, "urlopen", answer), \
+                mock.patch.object(filmkit.time, "sleep"), mock.patch.object(filmkit, "call", side_effect=AssertionError("not through ElevenLabs")):
+            clip = filmkit.moving({"ratio": "9:16", "style": "ink"}, shot, still, None, folder)
+        self.assertNotIn("Audio:", edit.ff("-i", str(clip), "-map", "0", "-c", "copy", "-f", "null", "-"))
+        body = json.loads(sent[0].data)
+        self.assertEqual((body["model"], body["response_format"]["aspect_ratio"], body["response_format"]["duration"]), (filmkit.OMNI, "9:16", "4s"))
+        self.assertNotIn("g-secret", "".join(r.full_url for r in sent))
+
+    def test_a_clip_from_an_address_that_is_not_googles_is_never_fetched(self):
+        import io
+        from PIL import Image
+        Image.new("RGB", (8, 8)).save(self.home / "s.png")
+        doc = {"status": "completed", "steps": [{"type": "model_output", "content": [{"type": "video", "uri": "https://evil.example/v1beta/files/a"}]}]}
+        with mock.patch.dict(os.environ, {"GOOGLE_API_KEY": "g"}), mock.patch.object(filmkit.urllib.request, "urlopen", lambda *a, **k: io.BytesIO(json.dumps(doc).encode())):
+            with self.assertRaisesRegex(RuntimeError, "no address"):
+                filmkit.google_clip("x", "16:9", 4, self.home / "s.png", self.home / "c.mp4")
+
     def cut_plan(self, **more):
         shot = lambda n, kind, s=3, **k: {"n": n, "kind": kind, "seconds": s, "enter": "cut", "music": "", **k}
         return {"shots": [shot(1, "action"), shot(2, "action", 1.25), shot(3, "screen"), shot(4, "card"), shot(5, "action", music="off"), shot(6, "end")], **more}

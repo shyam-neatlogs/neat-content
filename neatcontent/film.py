@@ -17,7 +17,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from . import crew, direction, edit, feedback, filmkit, jobs, live, people, slackui, styles
+from . import crew, direction, edit, feedback, filmkit, jobs, live, people, slackui, styles, taste
 
 log = logging.getLogger("neatcontent.film")
 
@@ -549,6 +549,31 @@ def plan_in(bot, job: jobs.Job, result: jobs.Result) -> dict | None:
     if plan:  # with the numbers everybody uses from here on: the next change names its shots by them
         source.write_text(json.dumps({**wanted(plan), "missing": [], "needs": [n for n in plan["needs"] if not n.startswith(NO_SCREEN)]}, indent=1))
     return plan
+
+
+def better(bot, job: jobs.Job, result: jobs.Result, plan: dict, progress: Path | None) -> dict:
+    """The plan after a second pair of eyes. If a repair breaks it, the plan is what it was."""
+    source = result.out_dir / "film.json"
+    before = source.read_text()
+    try:
+        if crew.reread(bot, job, plan, source, progress):
+            return plan_in(bot, job, result) or (source.write_text(before) and plan)
+    except Exception as error:
+        log.warning("nobody reread the plan: %s", type(error).__name__)
+        source.write_text(before)
+    return plan
+
+
+def liked(bot, user: str, channel: str, thread: str, job_key: str) -> None:
+    """Like or Approve under a finished film: how it was made is their taste from now on."""
+    found = re.fullmatch(r"film:(\d+)", job_key)
+    if not found:
+        return
+    path = folder_of(bot.home, jobs.Job(channel=channel, thread=thread, user=user, text="")) / f"plan-{found[1]}.json"
+    try:
+        taste.keep(bot.home, user, f"{channel}:{thread}:{found[1]}", json.loads(path.read_text()))
+    except (OSError, ValueError) as error:
+        log.warning("a liked film was not kept: %s", type(error).__name__)
 
 
 def made(folder: Path) -> int:

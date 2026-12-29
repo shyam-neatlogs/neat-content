@@ -22,7 +22,7 @@ import time
 import urllib.request
 from pathlib import Path
 
-from . import engine, feedback, jobs, personas, samples, slackui, suggestions
+from . import engine, feedback, jobs, personas, samples, slackui, suggestions, taste
 
 log = logging.getLogger("neatcontent.learn")
 
@@ -396,6 +396,7 @@ def forget(bot, user: str) -> None:
             if db.execute("select 1 from sqlite_master where type='table' and name=?", (table,)).fetchone():
                 db.execute(f"delete from {table} where user=?", (user,))
     bot.store.run(erase)
+    taste.forget(bot.home, user)
     folder = personas.folder_of(bot.home, user)
     for path in (folder, Path(bot.home) / "holdout" / folder.name, Path(bot.home) / "learn" / folder.name):
         if path.is_dir() and not path.is_symlink():

@@ -9,12 +9,13 @@ from __future__ import annotations
 import difflib
 import json
 import logging
+import os
 import re
 import shutil
 import subprocess
 from pathlib import Path
 
-from . import edit, filmkit, hear, jobs, people, styles
+from . import edit, filmkit, hear, jobs, people, styles, taste
 from .live import DONE, FAILED, NOW, Watch
 
 log = logging.getLogger("neatcontent.crew")
@@ -157,7 +158,7 @@ def cut(bot, job: jobs.Job, plan: dict) -> dict | None:
     for s in plan["shots"]:
         rows.append(f"\n{s['n']}. {s['kind']}, {s['seconds']:g} s, scene \u201c{s['scene']}\u201d, enter `{s['enter']}`" + (", the music stops here" if s.get("music") == "off" else ""))
         rows += [f"   {label}: {s[k]}" for label, k in (("what happens", "tell"), ("said by " + (s["who"] or "a voice"), "line"), ("big words", "text"), ("headline", "headline"), ("score", "score"), ("real screen", "file"), ("close on", "look")) if s.get(k)]
-    return run("edit", f"{styles.catalogue()}\n\nThe film:\n" + "\n".join(rows), jobs.thread_dir(job, bot.home) / "cut", job, bot.home, 150, runner=getattr(bot, "runner", None))
+    return run("edit", f"{styles.catalogue()}{taste.of(bot, job.user)}\n\nThe film:\n" + "\n".join(rows), jobs.thread_dir(job, bot.home) / "cut", job, bot.home, 150, runner=getattr(bot, "runner", None))
 
 
 # ---- the Scout ----------------------------------------------------------------------------------
@@ -191,6 +192,8 @@ def wanted(folder: Path, ask: str) -> bool:
 def scout(job: jobs.Job, home: Path, context: str, progress: Path | None, runner=None) -> str:
     """Facts with their page and real screens for this film, as text for the writer. Empty: it found nothing or could not look."""
     folder, ask = jobs.thread_dir(job, home), jobs.clean_ask(job.text)
+    if (folder / "scout.txt").is_file() and (jobs.FILM_ASK.search(ask) or (folder / jobs.ASKED).exists()) and not any((folder / "out").glob("*/film.json")):
+        return (folder / "scout.txt").read_text()  # they picked a hook or answered a question: what was found still holds
     if job.quiet or not wanted(folder, ask):
         return ""
     ear = Reading(progress, film=True, mark="s") if progress else None
@@ -213,10 +216,88 @@ def scout(job: jobs.Job, home: Path, context: str, progress: Path | None, runner
         ear.note(SCOUT, f"Found {len(facts)} fact{'' if len(facts) == 1 else 's'} and {len(screens)} real screen{'' if len(screens) == 1 else 's'}" + (f", {len(web)} from the web" if web else ""))
     if not facts and not screens and not web:
         return ""
-    return ("\n\nThe Scout read our documentation and screens for this film. Facts you may use:\n" + "\n".join(f"- {f} ({p})" for f, p in facts) +
+    said = ("\n\nThe Scout read our documentation and screens for this film. Facts you may use:\n" + "\n".join(f"- {f} ({p})" for f, p in facts) +
             "\nReal screens that fit (details in screens/index.json):\n" + "\n".join(f"- {f}: {w}" for f, w in screens) +
             ("\nFrom the web. Never use these for what neatlogs does, never copy their words, and name the source when a number comes from them:\n" + "\n".join(f"- {f} ({w})" for f, w in web) if web else "") +
             (f"\nNot found anywhere: {line(doc.get('missing'), 300)}" if line(doc.get("missing"), 300) else ""))
+    (folder / "scout.txt").write_text(said)
+    return said
+
+
+# ---- the hooks ----------------------------------------------------------------------------------
+OPEN = re.compile(r"\b(?:script|word for word|verbatim|surprise me|(?:you|your) (?:choose|decide|pick|call|choice)|just make|no questions|don'?t ask|hook|open(?:s|ing)? (?:with|on)|starts? with|first (?:shot|scene))\b", re.I)
+HOOKS = "Writer: find three ways to open it"
+
+
+def open_yet(job: jobs.Job, home: Path) -> bool:
+    """The first film of a thread, asked for in few words: how it starts is still open."""
+    folder, ask = jobs.thread_dir(job, home), jobs.clean_ask(job.text)
+    return (os.environ.get("NEATCONTENT_HOOKS", "1") != "0" and not job.quiet and not job.ref and not job.kind and bool(jobs.FILM_ASK.search(ask)) and len(ask.split()) <= 90 and not OPEN.search(ask)
+            and (folder / "scout.json").is_file() and not (folder / "hooks.json").exists() and not any((folder / "out").glob("*/film.json")))
+
+
+def quoted(words: str) -> str:
+    return words if re.search(r'["\u201c\u201d]', words) else f"\u201c{words}\u201d"
+
+
+def hooks(bot, job: jobs.Job, context: str, notes: str, progress: Path | None) -> dict | None:
+    """Three openings to pick from, as a decision with buttons. None: go on and plan. Asked once a thread."""
+    if not open_yet(job, bot.home):
+        return None
+    folder, ear = jobs.thread_dir(job, bot.home), Reading(progress, film=True, mark="h") if progress else None
+    if ear:
+        ear.note(HOOKS, "Try different openings")
+    doc = run("hooks", f"The thread:\n{context[-6000:]}\n\nThe film they want:\n{jobs.clean_ask(job.text)}{notes[:9000]}{taste.of(bot, job.user)}", folder / "hooks", job, bot.home, 100, runner=getattr(bot, "runner", None)) or {}
+    line = lambda v, n: re.sub(r"[\s*_`<>|]+", " ", v).strip()[:n] if isinstance(v, str) else ""
+    found = [{k: line(h.get(k), n) for k, n in (("name", 40), ("see", 240), ("words", 80), ("why", 100))} for h in (doc.get("hooks") if isinstance(doc.get("hooks"), list) else []) if isinstance(h, dict)]
+    for h in found:
+        h["see"] = re.sub(r"^(?:a )?(?:made[- ]up|invented|fictional) scene\s*[:.,-]\s*", "", h["see"], flags=re.I)
+        h["see"] = h["see"][:1].upper() + h["see"][1:]
+    found = [h for h in found if h["name"] and h["see"]][:3]
+    (folder / "hooks.json").write_text(json.dumps(found, indent=1))
+    if len(found) < 2:
+        return None
+    (folder / jobs.ASKED).touch()  # "2" as an answer is still about this film
+    return {"reply": "Three ways to open it. Pick one and I plan the film around it.\n\n" + "\n\n".join(
+                f"**{i}. {h['name']}**\n{h['see']}" + (f"\n{quoted(h['words'])}" if h["words"] else "") + (f"\n_{h['why']}_" if h["why"] else "") for i, h in enumerate(found, 1)),
+            "choices": [{"label": h["name"], "note": "", "image": "", "then": f"Make the film. It opens like this: {h['see']}" + (f" Words with it: {h['words']}" if h["words"] else "") + " Everything else is as I asked before."} for h in found]}
+
+
+# ---- the script reader ----------------------------------------------------------------------------
+FIELDS = {"line": 300, "text": 60, "tell": 220, "see": 600, "headline": 55}
+
+
+def reread(bot, job: jobs.Job, plan: dict, source: Path, progress: Path | None) -> int:
+    """A second pair of eyes on a new plan, before the person sees it. It repairs words in the saved plan; how many shots it touched is the answer."""
+    if plan.get("script_mode") == "exact" or job.ref or re.search(r"\bscript\b|word for word|verbatim", jobs.clean_ask(job.text), re.I):
+        return 0
+    ear = Reading(progress, film=True, mark="r") if progress else None
+    if ear:
+        ear.note("Script reader: read it like a stranger", "Look for weak lines and claims without proof")
+    known, folder = jobs.thread_dir(job, bot.home) / "scout.txt", jobs.thread_dir(job, bot.home)
+    rows = [f"Title: {plan['title']}", f"Idea: {plan['idea']}", f"Asked for: {jobs.clean_ask(job.text)[:1500]}"]
+    for s in plan["shots"]:
+        rows.append(f"\n{s['n']}. {s['kind']}, {s['seconds']:g} s, scene \u201c{s['scene']}\u201d")
+        rows += [f"   {k}: {s[k]}" for k in ("tell", "see", "who", "line", "text", "headline", "file") if s.get(k) and not (k == "see" and s["kind"] in ("screen", "card", "end"))]
+    doc = run("script", "The plan:\n" + "\n".join(rows) + (f"\n\nWhat we know:{known.read_text()[:7000]}" if known.is_file() else ""), folder / "script", job, bot.home, 110, runner=getattr(bot, "runner", None)) or {}
+    old, touched = source.read_text(), 0
+    saved = json.loads(old)
+    for change in (doc.get("shots") if isinstance(doc.get("shots"), list) else [])[:5]:
+        wish = change.get("set") if isinstance(change, dict) and isinstance(change.get("set"), dict) else {}
+        shot = next((s for s in saved["shots"] if s.get("n") == change.get("n")), None) if wish else None
+        if not shot:
+            continue
+        new = {k: re.sub(r"\s+", " ", wish[k]).strip()[:n] for k, n in FIELDS.items() if isinstance(wish.get(k), str) and wish[k].strip() and shot.get(k)}  # what is not there is not added
+        if len(new.get("line", "").split()) > len(shot.get("line", "").split()) + 1:
+            new.pop("line")
+        if any(shot[k] != v for k, v in new.items()):
+            shot.update(new)
+            touched += 1
+    if touched:
+        source.write_text(json.dumps(saved, indent=1))
+    if ear:
+        ear.note("Script reader: read it like a stranger", f"{touched} shot{'' if touched == 1 else 's'} said better" if touched else "Nothing to repair")
+    return touched
 
 
 def recordings(job: jobs.Job, home: Path) -> list[dict]:

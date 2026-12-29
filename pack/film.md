@@ -19,6 +19,7 @@ you decide. For a plain wish you do not need them.
 - If the script does not fit the time they asked for, keep the script and say the real length.
 
 ## If you write the story
+0. If they picked an opening in this thread, that is shot 1, as it was described to them. The rest grows out of it.
 1. The first second is the hook: the worst moment of the problem, already happening. No logo, no greeting, no slow opening.
 2. One idea and one running joke from start to end. The last joke calls back to the first.
 3. Something changes in every scene, and the next scene happens because of it. If you can swap two scenes, rewrite.
@@ -175,7 +176,8 @@ they asked for, and leave everything else alone, also what you would do better t
 
 1. Find the shot. Their words may say a scene number (count the scenes in the last `./out/<n>/film.json`), a time, or what is in it. If the film was
    made, `./look/film-1.jpg` and on show every shot with its number and its real time: open them and look at what they mean.
-2. Write only the difference to `./out/<n>/change.json`. Never write film.json again for a change.
+2. Write only the difference to `./out/<n>/change.json`. Never write film.json again for a change. If they say it is how they always want it ("never use yellow
+   captions", "from now on"), also write `./out/<n>/reply.json` with `{"remember": ["Captions in my films are never yellow"]}`: they are asked before it is saved.
 
        {"shots": [{"n": 6, "why": "The camera goes to the cause, not the header", "set": {"look": ["cause: thirty days for every customer"]}},
                   {"n": 4, "why": "Abhinav gets his sunglasses back", "redo": ["picture"]}],

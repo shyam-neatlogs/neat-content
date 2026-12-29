@@ -28,8 +28,9 @@ from .live import DONE, FAILED, NOW, Watch
 log = logging.getLogger("neatcontent.filmkit")
 
 API = "https://api.elevenlabs.io/v1/"
-GOOGLE = "https://generativelanguage.googleapis.com/v1beta/models/"  # pictures come from here as soon as GOOGLE_API_KEY is set
+GOOGLE = "https://generativelanguage.googleapis.com/v1beta/"  # pictures and moving shots come from here as soon as GOOGLE_API_KEY is set
 PICTURE, TALK, MOVE, SPEECH = "gemini-3-pro-image", "creatify-aurora-2", "veo-3.1-generate-001", "eleven_v3"
+OMNI = "gemini-omni-1.2-flash"  # moving shots straight from Google
 BUSY = ("pending", "processing", "queued", "running", "in_progress", "created", "generating")
 SAY = {"neatlogs": "Neet-logs"}  # how the voice has to read it; the screen keeps the real spelling
 
@@ -96,19 +97,7 @@ def google(prompt: str, ratio: str, out: Path, refs=()) -> None:
     parts = [{"inlineData": {"mimeType": i["mime_type"], "data": i["content_base64"]}} for i in map(inline, refs)] + [{"text": prompt}]
     body = {"contents": [{"role": "user", "parts": parts}],
             "generationConfig": {"responseModalities": ["IMAGE"], "imageConfig": {"aspectRatio": ratio, "imageSize": "2K"}}}
-    if tell := getattr(SENDING, "tell", None):
-        tell()
-    req = urllib.request.Request(f"{GOOGLE}{PICTURE}:generateContent", method="POST", data=json.dumps(body).encode(),
-                                 headers={"x-goog-api-key": os.environ["GOOGLE_API_KEY"], "Content-Type": "application/json"})
-    for attempt in range(4):
-        try:
-            with urllib.request.urlopen(req, timeout=300) as resp:
-                doc = json.loads(resp.read())
-            break
-        except urllib.error.HTTPError as error:
-            if error.code not in (429, 500, 502, 503, 504) or attempt == 3:
-                raise RuntimeError(f"Google picture {error.code} {error.read().decode(errors='replace')[:300]}") from None
-        time.sleep(6 * (attempt + 1))
+    doc = ask_google(f"models/{PICTURE}:generateContent", body)
     first = (doc.get("candidates") or [{}])[0]
     data = [p["inlineData"]["data"] for p in (first.get("content") or {}).get("parts") or [] if p.get("inlineData") and not p.get("thought")]
     if not data:
@@ -118,6 +107,61 @@ def google(prompt: str, ratio: str, out: Path, refs=()) -> None:
     with Image.open(io.BytesIO(base64.b64decode(data[-1]))) as img:  # they may send a JPEG; our file is a PNG
         img.convert("RGB").save(part, "PNG")
     part.replace(out)
+
+
+def ask_google(path: str, body: dict | None = None, timeout: int = 300) -> dict:
+    """One question to Google. A busy answer is asked again; everything else is an error in their words."""
+    if body and (tell := getattr(SENDING, "tell", None)):
+        tell()
+    req = urllib.request.Request(GOOGLE + path, method="POST" if body else "GET", data=json.dumps(body).encode() if body else None,
+                                 headers={"x-goog-api-key": os.environ["GOOGLE_API_KEY"], "Content-Type": "application/json"})
+    for attempt in range(4):
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
+                return json.loads(resp.read())
+        except urllib.error.HTTPError as error:
+            if error.code not in (429, 500, 502, 503, 504) or attempt == 3:
+                raise RuntimeError(f"Google {error.code} {error.read().decode(errors='replace')[:300]}") from None
+        time.sleep(6 * (attempt + 1))
+    raise RuntimeError("Google gave no answer")
+
+
+def google_clip(prompt: str, ratio: str, seconds: int, still: Path, out: Path) -> Path:
+    """A drawing that starts to move. The clip comes back with sound of its own: that is taken off, the film has its own."""
+    with one(out):
+        if out.exists():
+            return out
+        first = inline(still)
+        doc = ask_google("interactions", {
+            "model": OMNI, "input": [{"type": "image", "data": first["content_base64"], "mime_type": first["mime_type"]}, {"type": "text", "text": prompt}],
+            "generation_config": {"video_config": {"task": "image_to_video"}},
+            "response_format": {"type": "video", "aspect_ratio": ratio, "duration": f"{min(max(seconds, 3), 15)}s", "resolution": "1080p", "delivery": "uri"}}, 560)
+        end = time.monotonic() + 560
+        while doc.get("status") in ("in_progress", "queued") and doc.get("id") and time.monotonic() < end:
+            time.sleep(5)
+            doc = ask_google(f"interactions/{doc['id']}")
+        made = [c for step in doc.get("steps") or [] if step.get("type") == "model_output" for c in step.get("content") or [] if c.get("type") == "video"]
+        if not made:
+            raise RuntimeError(f"Google video {doc.get('status')}: {str(doc.get('error') or 'no video')[:200]}")
+        raw = out.with_name(out.stem + ".raw.mp4")
+        if made[-1].get("data"):
+            raw.write_bytes(base64.b64decode(made[-1]["data"]))
+        else:
+            found = re.fullmatch(re.escape(GOOGLE) + r"(files/[\w-]+)(:download\?alt=media)?", made[-1].get("uri") or "")
+            if not found:
+                raise RuntimeError("Google video: no address to fetch it from")
+            while (state := ask_google(found[1]).get("state")) == "PROCESSING" and time.monotonic() < end:
+                time.sleep(3)
+            if state != "ACTIVE":
+                raise RuntimeError(f"Google video: the file is {state}")
+            req = urllib.request.Request(f"{GOOGLE}{found[1]}:download?alt=media", headers={"x-goog-api-key": os.environ["GOOGLE_API_KEY"]})
+            with urllib.request.urlopen(req, timeout=180) as resp:
+                raw.write_bytes(resp.read())
+        part = out.with_name(out.stem + ".part.mp4")
+        edit.ff("-i", str(raw), "-map", "0:v:0", "-c", "copy", "-an", str(part))
+        part.replace(out)
+        raw.unlink(missing_ok=True)
+    return out
 
 
 LOCKS: dict[str, threading.Lock] = {}
@@ -457,6 +501,8 @@ def moving(plan: dict, shot: dict, still: Path, voice: Path | None, folder: Path
     prompt = (f"{shot['see']} {shot['camera']}. The movement starts at once and something clearly changes. {plan['style']}. Faces, clothes and room stay "
               f"exactly as in the first frame. No writing, logos or captions appear.")
     out = place(folder, "clips", name("move", still.name, prompt, seconds_of(shot), *([take] if take else [])), ".mp4")
+    if os.environ.get("GOOGLE_API_KEY"):
+        return kept.put("clip", what, google_clip(f"{prompt} One continuous shot, no cuts. Nobody speaks. Keep the drawn look; never turn it into live footage.", plan["ratio"], seconds_of(shot), still, out))
     return kept.put("clip", what, fetch("flows/video", {"model_id": MOVE, "prompt": prompt, "aspect_ratio": plan["ratio"], "duration_secs": seconds_of(shot),
                                                         "resolution": "1080p", "generate_audio": False, "negative_prompt": "text, letters, captions, subtitles, logos, watermark",
                                                         "start_frame": inline(still)}, out))
