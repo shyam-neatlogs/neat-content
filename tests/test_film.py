@@ -283,6 +283,23 @@ class FilmTests(unittest.TestCase):
         self.ask("<@UBOT> make shot 2 shorter", ts="100.2")
         self.assertIn("replaced by plan", self.updates()[-1]["text"])
 
+    def test_a_small_change_shows_only_what_changed(self):
+        plan = {**PLAN, "shots": PLAN["shots"][:2] + [{**PLAN["shots"][2], "scene": "The page"}, {"seconds": 3, "kind": "end", "scene": "The end", "text": "Done."}]}
+        self.bot = app.Bot(self.slack, self.home, planner(plan))
+        self.ask()
+        new = json.loads(json.dumps(plan))
+        new["shots"][2]["tell"] = "The camera stays on the cause"
+        self.bot.runner = planner(new)
+        before = len(self.updates())
+        self.ask("<@UBOT> the zoom misses the cause", ts="100.2")
+        text = json.dumps([kw for kind, kw in self.slack.calls if kind == "post"][-1]["blocks"])
+        self.assertIn("The camera stays on the cause", text)
+        self.assertNotIn("I only changed one", text)  # what did not change is not told again
+        self.assertEqual(buttons(self.slack)[-2:], ["Make it", "Change"])
+        first = self.updates()[before:][-1]
+        self.assertIn("I only changed one", json.dumps(first["blocks"]))  # the whole plan stays, without its buttons
+        self.assertNotIn("actions", [b["type"] for b in first["blocks"]])
+
     def test_a_crash_offers_the_button_it_talks_about(self):
         self.ask()
         film.on_press(self.bot, click(self.slack, film.MAKE))

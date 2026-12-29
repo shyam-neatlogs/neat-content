@@ -240,6 +240,43 @@ def plan_card(plan: dict, value: str) -> tuple[str, list[dict]]:
     return f"Film plan: {plan['title']}, {head}", blocks
 
 
+PLACE = ("n", "from", "to")  # where a shot sits, not what it is
+
+
+def changes(before: dict | None, plan: dict) -> list[tuple[int, list[dict], bool]] | None:
+    """What a small change changed: (scene number, its changed shots, is there anything new to read). None: show the whole plan."""
+    if not before or old(before) or any(before.get(k) != plan[k] for k in ("title", "ratio", "world", "style", "cast")):
+        return None
+    was, now = scenes(before), scenes(plan)
+    if [(s[0]["scene"], len(s)) for s in was] != [(s[0]["scene"], len(s)) for s in now]:
+        return None
+    out = []
+    for i, (a, b) in enumerate(zip(was, now), 1):
+        new = [(x, y) for x, y in zip(a, b) if any(x.get(k) != y[k] for k in y if k not in PLACE)]
+        if new:
+            out.append((i, [y for _, y in new], any(x.get(k) != y[k] for x, y in new for k in ("tell", "line", "text", "score"))))
+    return out if (out or before["music"] != plan["music"]) and len(out) <= max(len(now) * 0.6, 1) else None
+
+
+def change_card(before: dict, plan: dict, found: list, value: str) -> tuple[str, list[dict]]:
+    """Two small wishes get a short answer, not the whole plan again."""
+    mrk = lambda t: {"type": "section", "text": {"type": "mrkdwn", "text": t[:2900]}}
+    blocks = [mrk("*What changes*")]
+    for i, shots, told in found:
+        if told:
+            title = f"*{i}. {escape(shots[0]['scene'])}*" if shots[0]["scene"] else f"*Scene {i}*"
+            blocks.append(mrk(title + "\n" + scene_text(i, shots).split("\n", 1)[-1]))
+    quiet = [str(i) for i, _, told in found if not told]
+    if quiet:
+        blocks.append(mrk(f"Picture or camera corrected in scene{'s' if len(quiet) > 1 else ''} {', '.join(quiet)}, with the same words."))
+    if before["music"] != plan["music"] and plan["music"]:
+        blocks.append(mrk(f"*Music*\n{escape(sentence(plan['music']))}"))
+    if plan["needs"]:
+        blocks.append(mrk("*I still need from you*\n" + "\n".join("\u2022 " + escape(n) for n in plan["needs"])))
+    blocks.append({"type": "context", "elements": [{"type": "mrkdwn", "text": f"Everything else stays as in the plan above. {round(plan['seconds'])} seconds."}]})
+    return f"What changes in {plan['title']}", blocks + [buttons(value)]
+
+
 def buttons(value: str) -> dict:
     return {"type": "actions", "elements": [feedback.button(MAKE, "Make it", value, "primary"),
                                             feedback.button(feedback.REVISE, "Change", value)]}
@@ -263,14 +300,18 @@ def show_plan(bot, job: jobs.Job, result: jobs.Result, plan: dict) -> None:
     number = result.debug.get("run", 0)
     if number == 1:  # their own words come first; later messages may ask to change them
         plan["needs"] += [f"Is it fine that I left out \u201c{q}\u201d?" for q in left_out(plan, jobs.clean_ask(job.text))][:3]
+    last = newest(folder)
+    before = json.loads((folder / f"plan-{last}.json").read_text()) if last and last != number else None
     (folder / f"plan-{number}.json").write_text(json.dumps(plan, indent=1))
     value = feedback.draft_value(job.user, f"film:{number}")
-    text, blocks = plan_card(plan, value)
-    for card in cards(folder):
+    found = changes(before, plan)
+    text, blocks = change_card(before, plan, found, value) if found is not None else plan_card(plan, value)
+    for card in cards(folder) if found is None else []:  # a short card leans on the whole plan above it, which stays
         if card["plan"] != number:
             line = f"Plan {card['plan']}, replaced by plan {number}"
             redo(bot, job.channel, card, line, [{"type": "context", "elements": [{"type": "plain_text", "text": line}]}])
-    keep_cards(folder, [])
+    if found is None:
+        keep_cards(folder, [])
     post(bot, job.channel, job.thread, folder, number, text, blocks)
 
 
