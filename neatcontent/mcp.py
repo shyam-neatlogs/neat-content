@@ -17,7 +17,7 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from . import jobs
+from . import engine, jobs, outcomes
 
 sys.path.insert(0, str(jobs.ROOT / "library"))
 import voice  # noqa: E402
@@ -54,7 +54,7 @@ TOOLS = [
     {"name": "create_content",
      "description": ("Ask neat-content to write a post, thread, blog or script in your own voice. Starts a job and "
                      "returns its job_id at once; the draft takes 15 to 60 seconds. Poll get_job for it. The draft "
-                     "also arrives in your Slack DM with neat-content, where you can approve or revise it."),
+                     "also arrives in your review channel, where you can approve or revise it."),
      "inputSchema": {"type": "object", "required": ["request"], "properties": {
          "request": {"type": "string", "description": "What to write, with the real facts, numbers and links to use."},
          "platform": {"type": "string", "enum": ["x", "linkedin", "blog"], "description": "Where it will be posted."}}}},
@@ -69,7 +69,7 @@ TOOLS = [
      "description": "Cancel a job that has not started yet. A job that is already running finishes.",
      "inputSchema": {"type": "object", "required": ["job_id"], "properties": {"job_id": {"type": "string"}}}},
     {"name": "give_feedback",
-     "description": "Record your verdict on a finished draft: approve or not_right. An approval after revisions teaches the engine what changed.",
+     "description": "Record your verdict on a finished draft: approve or not_right. An approval after revisions can prompt a private style review.",
      "inputSchema": {"type": "object", "required": ["job_id", "verdict"], "properties": {
          "job_id": {"type": "string"}, "verdict": {"type": "string", "enum": ["approve", "not_right"]},
          "note": {"type": "string"}}}},
@@ -77,8 +77,20 @@ TOOLS = [
      "description": ("Your own writing voice as the engine knows it: rules you confirmed, habits, numbers measured on "
                      "your real posts and a few real posts. Use it to write in your voice yourself. Only ever yours."),
      "inputSchema": {"type": "object", "required": ["platform"], "properties": {
-         "platform": {"type": "string", "enum": ["x", "linkedin"]}, "topic": {"type": "string"}}}},
+         "platform": {"type": "string", "enum": list(engine.PLATFORMS)}, "topic": {"type": "string"},
+         "kind": {"type": "string", "enum": list(engine.KINDS)}}}},
 ]
+
+
+IDENTITY_TOOL = {"name": "whoami", "description": "Check which Slack identity owns this token.",
+                 "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False}}
+
+PROFILE_TOOL = {
+    "name": "propose_voice",
+    "description": "Send your own public-safe work topic and writing sample for private review. Only the author can save it with Remember.",
+    "inputSchema": {"type": "object", "additionalProperties": False, "required": ["work", "example"],
+                    "properties": {k: {"type": "string", "minLength": 1, "maxLength": 300} for k in ("work", "example")}},
+}
 
 
 class Api:
@@ -86,6 +98,7 @@ class Api:
         self.bot = bot
         self.store = bot.store
         self.store.run(lambda db: db.executescript(SCHEMA))
+        self.store.add_column("mcp_jobs", "parent_key", "text")
         self.store.add_column("mcp_jobs", "key", "text")  # the request's key in the thread (channel:ts)
 
     # ---- tokens: shown once, stored as a hash, 30 days ------------------------------------------
@@ -116,7 +129,7 @@ class Api:
             raise ToolError("No such job for you. Check the job_id.")
         return found[0]
 
-    def start(self, user: str, ask: str, channel: str | None = None, thread: str | None = None) -> dict:
+    def start(self, user: str, ask: str, channel: str | None = None, thread: str | None = None, parent_key=None) -> dict:
         from . import app
         if not app.may_ask(user):
             raise ToolError("You are not on the list of people who may ask yet.")
@@ -130,15 +143,16 @@ class Api:
         job_id = "job_" + secrets.token_hex(8)
         ahead = self.bot.queue.qsize() + (1 if self.bot.busy else 0)
         self.store.run(lambda db: db.execute(
-            "insert into mcp_jobs (id, at, user, channel, thread, ask, status, key) values (?,?,?,?,?,?,?,?)",
+            "insert into mcp_jobs (id, at, user, channel, thread, ask, status, key, parent_key) values (?,?,?,?,?,?,?,?,?)",
             (job_id, time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), user, channel, thread or ts, ask, "queued",
-             f"{channel}:{ts}")))
+             f"{channel}:{ts}", parent_key)))
         job = jobs.Job(channel=channel, thread=thread or ts, user=user, text=ask, ts=ts, team=self.bot.team, ref=job_id)
         self.bot.follow(channel, job.thread)
         self.bot.remember(job)
         self.bot.queue.put(job)
+        destination = "the local console" if getattr(self.bot, "local_console", False) else "your Slack DM"
         return {"job_id": job_id, "status": "queued", "ahead_of_you": ahead,
-                "next": "Call get_job with this job_id in about 20 seconds. The draft also arrives in your Slack DM."}
+                "next": f"Call get_job with this job_id in about 20 seconds. The draft also arrives in {destination}."}
 
     def create_content(self, user: str, request: str, platform: str = "") -> dict:
         return self.start(user, (f"{platform} post. " if platform else "") + request)
@@ -147,7 +161,7 @@ class Api:
         row = self.row(user, job_id)
         if row["status"] not in ("done", "failed"):
             raise ToolError(f"That job is {row['status']}. Wait for it to finish, then revise.")
-        return self.start(user, feedback, row["channel"], row["thread"])
+        return self.start(user, feedback, row["channel"], row["thread"], row["key"])
 
     def get_job(self, user: str, job_id: str) -> dict:
         row = self.row(user, job_id)
@@ -170,16 +184,36 @@ class Api:
         row = self.row(user, job_id)
         if verdict not in ("approve", "not_right"):
             raise ToolError("verdict must be approve or not_right")
+        if engine.enabled() and row["status"] != "done":
+            raise ToolError("Wait for a finished draft before giving feedback.")
         self.store.event(user, row["channel"], row["thread"], job_id, verdict, note)
         learned = verdict == "approve" and self.bot.learn_from_approval(
             user, self.bot.name_of(user), row["channel"], row["thread"], row.get("key") or "")
         return {"recorded": True, "saved_what_changed": bool(learned)}
 
-    def get_voice_context(self, user: str, platform: str, topic: str = "") -> dict:
+    def get_voice_context(self, user: str, platform: str, topic: str = "", kind: str = "orig") -> dict:
         folder = jobs.persona_dir(self.bot.home, user)
-        return {"voice": voice.show(folder, platform, topic) if folder else voice.NO_PERSONA}
+        return {"voice": voice.show(folder, platform, topic, kind=kind) if folder else voice.NO_PERSONA}
 
     def call(self, user: str, name: str, args: dict) -> dict:
+        if engine.enabled() and name == "whoami":
+            return {"slack_id": user}
+        if engine.enabled() and name in ("record_outcome", "content_sweep"):
+            try:
+                return outcomes.call(self.store, user, name, args)
+            except ValueError as error:
+                raise ToolError(str(error)) from error
+        if engine.enabled() and name == "propose_voice":
+            if set(args) != {"work", "example"}:
+                raise ToolError("Provide only work and example.")
+            try:
+                item = engine.work_entry(args["work"], args["example"])
+            except ValueError as error:
+                raise ToolError(str(error)) from error
+            engine.propose(self.bot, user, item, "mcp:" + secrets.token_hex(12))
+            instruction = ("Local only. Review the console and run scripts/local-pilot press Remember yourself."
+                           if getattr(self.bot, "local_console", False) else "Review and press Remember in your own Slack DM.")
+            return {"status": "pending", "next": instruction}
         if name == "create_content":
             platform = text_arg(args, "platform", required=False)
             if platform and platform not in ("x", "linkedin", "blog"):
@@ -195,9 +229,12 @@ class Api:
             return self.give_feedback(user, text_arg(args, "job_id"), text_arg(args, "verdict"), text_arg(args, "note", False))
         if name == "get_voice_context":
             platform = text_arg(args, "platform")
-            if platform not in ("x", "linkedin"):
-                raise ToolError("platform must be x or linkedin")
-            return self.get_voice_context(user, platform, text_arg(args, "topic", False, 300))
+            if platform not in engine.PLATFORMS:
+                raise ToolError("platform must be x, linkedin or blog")
+            kind = args.get("kind", "orig")
+            if kind not in engine.KINDS:
+                raise ToolError("kind must be orig, reply or quote")
+            return self.get_voice_context(user, platform, text_arg(args, "topic", False, 300), kind)
         raise ToolError(f"Unknown tool: {name}")
 
 
@@ -234,7 +271,7 @@ def answer(api: Api, user: str, message: dict) -> dict | None:
     if method == "ping":
         return ok({})
     if method == "tools/list":
-        return ok({"tools": TOOLS})
+        return ok({"tools": TOOLS + ([PROFILE_TOOL, IDENTITY_TOOL, *outcomes.TOOLS] if engine.enabled() else [])})
     if method == "tools/call":
         try:
             args = params.get("arguments") or {}

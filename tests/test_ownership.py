@@ -7,6 +7,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
@@ -187,7 +188,7 @@ class OwnershipTests(unittest.TestCase):
         self.ask(bot)
         self.assertEqual(bot.store.drafts("U1", "C1", "100.1"), [])
 
-    def test_a_button_press_is_remembered_by_its_label(self):
+    def approve_shorter_version(self):
         bot = self.bot(writer(["replay is here and here is a very long explanation of replay",
                                "replay is here. short explanation"]))
         self.ask(bot)
@@ -195,6 +196,20 @@ class OwnershipTests(unittest.TestCase):
         bot.on_feedback(press(self.slack, feedback.WHY + "2"))  # Too long
         bot.work_one()
         bot.on_feedback(press(self.slack, feedback.APPROVE))
+        return bot
+
+    @patch.dict(os.environ, NEATCONTENT_ENGINE="1")
+    def test_button_instruction_does_not_become_a_permanent_rule(self):
+        bot = self.approve_shorter_version()
+        self.assertEqual(self.pairs(), [])
+        reviews = bot.store.rows("select status,payload from voice_reviews")
+        for row in reviews:
+            self.assertEqual(row["status"], "pending")
+            self.assertNotIn("Cut it hard", row["payload"])
+
+    @patch.dict(os.environ, NEATCONTENT_ENGINE="0")
+    def test_a_button_press_is_remembered_by_its_label(self):
+        self.approve_shorter_version()
         text = self.pairs()[0].read_text()
         self.assertIn("Too long", text)
         self.assertNotIn("Cut it hard", text)  # our own instruction is not something they said

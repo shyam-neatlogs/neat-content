@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>neat-content · Draft review</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f7f6f4;color:#252123;font:16px/1.5 system-ui,sans-serif}main{max-width:1080px;margin:auto;padding:26px}
+header,.bar{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}header{font-size:18px;font-weight:700}
+small,.tag,summary{font:600 12px/1.5 ui-monospace,monospace;text-transform:uppercase;letter-spacing:1px;color:#794155}
+button,select,textarea{font:inherit;padding:9px 15px;border:1px solid #ccc5c7;border-radius:8px;background:white;color:inherit}button,select,summary{cursor:pointer}button:hover{background:#f9e3eb}button:disabled{opacity:.4;cursor:default}button[aria-pressed=true],#next{background:#174e3e;color:white;border-color:#174e3e}
+h1{font-size:clamp(28px,4vw,40px);letter-spacing:-1.5px;margin:15px 0 4px;line-height:1.1}p{margin:8px 0 15px}progress{width:100%;height:6px;accent-color:#175b48;margin:12px 0 18px}article{margin-top:12px;padding:18px 22px;border-radius:12px;background:white;border:1px solid #e0dadb;display:flex;flex-direction:column;gap:12px}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:18px}.draft{white-space:pre-wrap;flex:1;overflow-wrap:anywhere}.picked{border-color:#1b614b;box-shadow:0 0 0 2px #1b614b}.brief{background:#f2e5e9;border-left:3px solid #97556b;padding:13px 17px}.tag{display:block;margin-bottom:5px}
+#neither{font-size:14px;margin:14px 0}textarea{width:100%;height:64px;resize:vertical;margin:6px 0 14px}footer{margin-top:22px;border-top:1px solid #d6d0cf;padding:15px 0;color:#655e61;font-size:14px}
+#results{background:#183f34;color:#fff;border-radius:12px;padding:20px;margin:20px 0;white-space:pre-wrap}label{font-weight:550;font-size:14px}#count{font-size:14px}
+@media(max-width:700px){main{padding:16px}.grid{grid-template-columns:1fr;gap:2px}article{padding:15px}button,select{padding:8px 11px;font-size:15px}}
+</style>
+<main>
+<header><span>neat<span style="color:#ae5978">•</span>content &nbsp; <small>Blind review</small></span><span id="count"></span></header>
+<progress id="done"></progress>
+<div class="bar"><span class="tag" id="platform"></span><select aria-label="Jump to brief" id="jump"></select></div>
+<h1>Which would you publish?</h1>
+<p>Write for engineers testing agents. Pick the draft you’d share as written. Reject both if they add unsupported claims, lose the evidence or need a rewrite.</p>
+<div class="brief"><span class="tag">Synthetic brief</span><div id="brief"></div></div>
+<div class="grid">
+<article><small>Draft A</small><div id="a" class="draft"></div><button data-v="A">Choose A</button></article>
+<article><small>Draft B</small><div id="b" class="draft"></div><button data-v="B">Choose B</button></article>
+</div>
+<button data-v="neither" id="neither">Neither is ready</button>
+<div><label for="note">What worked or needs fixing?</label>
+<textarea id="note" placeholder="Optional feedback on voice, accuracy or usefulness"></textarea></div>
+<div class="bar"><button id="prev">← Back</button><button id="download">Save feedback</button><button id="next">Next brief →</button></div>
+<div id="results" role="status" hidden></div>
+<footer>20 simulated briefs · 40 drafts · No Slack or network connection. Votes stay in this browser. Save your feedback before switching devices. Results appear only after all 20 decisions.</footer>
+</main>
+<script>
+const pairs=PAIR_DATA, key='nc-review-REVIEW_ID', el=id=>document.getElementById(id)
+let i=0,votes=pairs.map(()=>({pick:'',note:''}))
+try{const saved=JSON.parse(localStorage.getItem(key));if(saved?.length===pairs.length)votes=saved}catch{}
+function save(){try{localStorage.setItem(key,JSON.stringify(votes))}catch{}}
+function draw(){
+ const [platform,brief,a,b]=pairs[i],n=votes.filter(x=>x.pick).length
+ el('count').textContent=n+' of '+pairs.length+' reviewed'
+ el('done').max=pairs.length;el('done').value=n
+ el('platform').textContent=(platform==='x'?'X':'LinkedIn')+'  /  '+(i+1)+' of 20'
+ el('jump').replaceChildren(...votes.map((v,k)=>new Option((v.pick?'✓ ':'')+'Brief '+(k+1),k)))
+ el('jump').value=i;el('brief').textContent=brief;el('a').textContent=a;el('b').textContent=b
+ el('note').value=votes[i].note;el('prev').disabled=i===0
+ el('next').disabled=n===pairs.length && i===pairs.length-1
+ el('next').textContent=i===pairs.length-1?'Next undecided →':'Next brief →'
+ for(const btn of document.querySelectorAll('[data-v]')){
+  const selected=btn.dataset.v===votes[i].pick
+  btn.setAttribute('aria-pressed',selected);btn.closest('article')?.classList.toggle('picked',selected)
+ }
+ const result=el('results');result.hidden=n!==pairs.length
+ if(!result.hidden){
+  const lines=['Your choices · same work sample in both versions']
+  for(const place of ['x','linkedin']){
+   let personal=0,baseline=0,reject=0
+   pairs.forEach(([p,,,,swap],k)=>{if(p!==place)return
+    const v=votes[k].pick;if(v==='neither')reject++;else if(v===(swap?'A':'B'))personal++;else baseline++})
+   lines.push((place==='x'?'X':'LinkedIn')+'   ·   With preference '+personal+'   /   Without '+baseline+'   /   Neither '+reject)
+  }
+  lines.push('The preferences were question openings for X and first person on LinkedIn. These votes measure your preference on this set.')
+  result.textContent=lines.join('\n\n')
+ }
+}
+function go(k){if(k>=0){i=k;draw();scrollTo(0,0)}}
+el('jump').onchange=e=>go(Number(e.target.value))
+el('note').oninput=e=>{votes[i].note=e.target.value;save()}
+el('prev').onclick=()=>go(i-1)
+el('next').onclick=()=>go(i+1<pairs.length?i+1:votes.findIndex(x=>!x.pick))
+for(const b of document.querySelectorAll('[data-v]'))b.onclick=()=>{votes[i].pick=votes[i].pick===b.dataset.v?'':b.dataset.v;save();draw()}
+el('download').onclick=()=>{
+ const link=document.createElement('a');link.download='writing-review-REVIEW_ID.json'
+ link.href=URL.createObjectURL(new Blob([JSON.stringify({key,votes},null,2)],{type:'application/json'}))
+ link.click();setTimeout(()=>URL.revokeObjectURL(link.href),2000)
+}
+draw()
+</script></html>

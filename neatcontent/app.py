@@ -20,7 +20,7 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
-from . import choices, crew, edit, feedback, film, jobs, learn, mcp, personas, progress, slackui
+from . import briefs, choices, crew, edit, engine, feedback, film, jobs, learn, mcp, personas, progress, slackui, suggestions
 from .store import Store
 
 log = logging.getLogger("neatcontent")
@@ -88,6 +88,8 @@ class Bot:
         self.me = None
         self.team = ""  # our workspace, from auth.test: streaming in channels needs it
         self.store = Store(Path(home))
+        if engine.enabled():
+            engine.init(self.store)
         self.lock = threading.Lock()  # files more than one thread rewrites: following.json, a person's rules
         self.opener = urllib.request.build_opener(SlackOnly)
 
@@ -136,12 +138,19 @@ class Bot:
             if not quiet:
                 self.client.chat_postMessage(channel=channel, thread_ts=thread, text=NOT_ALLOWED)
             return
-        if learn.on_message(self, event):  # about how they write, not a request for a draft
+        if briefs.intercept(self, event, quiet):
             return
-        ahead = self.queue.qsize() + (1 if self.busy else 0)
+        if learn.on_message(self, event):
+            return
         job = jobs.Job(channel=channel, thread=thread, user=user, text=event.get("text", ""), ts=ts)
         job.team = event.get("team") or event.get("user_team") or self.team
         job.quiet = quiet
+        self.enqueue(job)
+
+    def enqueue(self, job):
+        """Queue a validated request without interpreting embedded material as commands."""
+        ahead = self.queue.qsize() + (1 if self.busy else 0)
+        channel, thread, quiet = job.channel, job.thread, job.quiet
         self.remember(job)  # first: the request is kept whatever Slack does next
         self.queue.put(job)
         if quiet:
@@ -255,7 +264,7 @@ class Bot:
             messages = self.thread_messages(job)
         except Exception as error:
             log.warning("could not read the thread: %s", type(error).__name__)
-            return ""
+            return "[thread unavailable]" if engine.enabled() else ""
         jobs.thread_dir(job, self.home).mkdir(parents=True, exist_ok=True)
         inputs = jobs.plain_dir(jobs.thread_dir(job, self.home) / "inputs")
         lines, saved = [], 0
@@ -296,6 +305,7 @@ class Bot:
                 if mcp.status(self.store, job.ref) == "cancelled":
                     return jobs.Result(ok=False, reply="cancelled")
                 mcp.mark(self.store, job.ref, "running")
+            briefs.followup(self, job)
             job.user_name = job.user_name or self.name_of(job.user)
             if job.kind == "learn":
                 result = learn.work(self, job)
@@ -318,8 +328,11 @@ class Bot:
             watcher = threading.Thread(target=watch, daemon=True)
             watcher.start()
             kwargs = {"runner": self.runner} if self.runner else {}
-            context = self.context(job)
-            notes = film.who_is_there(self.home, job.user, job.user_name) + crew.scout(job, self.home, context, path, self.runner)
+            scripted = job.kind in ("brief", "internal", "analysis", "suggestion")
+            context = "" if scripted and (job.ts == job.thread or job.kind == "suggestion") else self.context(job)
+            notes = ""
+            if not scripted:
+                notes = film.who_is_there(self.home, job.user, job.user_name) + crew.scout(job, self.home, context, path, self.runner)
             result = jobs.run_job(job, self.home, context=context, progress=path, notes=notes, **kwargs)
             done.set()
             watcher.join(timeout=5)
@@ -327,7 +340,10 @@ class Bot:
             if result.reply.strip() == jobs.NOREPLY and not result.files:
                 ui.status("")
                 return result  # not for us: say nothing
-            plan = film.plan_in(self, job, result)
+            if job.kind in ("analysis", "internal"):
+                ui.finish(progress.read(path), result.reply, result.ok, time.monotonic() - started, "", False)
+                return result
+            plan = None if job.kind in ("brief", "suggestion") else film.plan_in(self, job, result)
             if plan:
                 ui.finish(progress.read(path), result.reply, True, time.monotonic() - started, "", False)
                 film.show_plan(self, job, result, plan)
@@ -335,12 +351,26 @@ class Bot:
             doc = choices.load(result.out_dir) if result.out_dir else {}
             options = bool(doc.get("choices") or doc.get("questions"))  # a pick between drafts comes first; the verdict buttons after it
             is_draft = bool(result.ok and not options and (result.drafts or result.files or "```" in result.reply))
+            if job.company:
+                ui.finish(progress.read(path), result.reply, result.ok, time.monotonic() - started, "", False)
+                self.deliver(job, result, doc)
+                if result.ok and not options:
+                    briefs.after(self, job, result)
+                return result
             if result.ok and result.drafts and not options:  # options and half-written files are not drafts
                 self.store.save_drafts(job.user, job.channel, job.thread, result.debug.get("run", 0),
                                        jobs.clean_ask(job.text), result.drafts, key)
+            if engine.enabled():
+                complete = not context.startswith(("[thread unavailable]", "[earlier messages cut]"))
+                engine.record(self, job, key, result, complete, doc.get("voice_hint"))
             ui.finish(progress.read(path), result.reply, result.ok, time.monotonic() - started,
                       feedback.draft_value(job.user, key), is_draft, learn.invite(self, job))
             self.deliver(job, result, doc)
+            if engine.enabled() and result.ok and not options:
+                try:
+                    briefs.after(self, job, result)
+                except Exception as error:
+                    log.warning("publication form unavailable: %s",type(error).__name__)
             return result
         except Exception as error:
             log.exception("job failed")
@@ -392,10 +422,12 @@ class Bot:
                     file_ids[f.get("name") or f.get("title")] = f["id"]
             except Exception as error:
                 log.warning("private upload failed: %s", slackui._err(error))
-        for rule in doc.get("remember") or []:  # a lasting preference they stated: saved only if they confirm
+        rules = [] if job.company or job.kind == "suggestion" else doc.get("remember")
+        for rule in rules or []:  # a lasting preference they stated: saved only if they confirm
             try:
                 rule_id = self.store.add_rule(job.user, rule, job.channel, job.thread)  # waits as a question
-                self.client.chat_postMessage(channel=job.channel, thread_ts=job.thread,
+                self.client.chat_postMessage(**({"channel": job.user} if engine.enabled() else
+                                                {"channel": job.channel, "thread_ts": job.thread}),
                                              text=f"Remember this for next time? {rule}",
                                              blocks=feedback.remember_blocks(rule_id, rule))
             except Exception as error:
@@ -589,6 +621,12 @@ class Bot:
         was approved (not the newest in the thread) and walks back only while the earlier drafts are
         the same piece: a new topic in the same thread is not a correction. An approval with no
         changes teaches nothing and saves nothing."""
+        if engine.enabled():
+            try:
+                engine.review(self, user, channel, thread, job_key)
+            except Exception as error:
+                log.warning("private review unavailable: %s", type(error).__name__)
+            return False  # approval alone never commits a preference
         folder = jobs.persona_dir(self.home, user)
         if not folder:
             return False
@@ -678,6 +716,11 @@ def main() -> None:
         ack()
         bot.on_feedback(body)
 
+    @app.view(briefs.VIEW)
+    def author_form(ack, body, view):
+        ack()
+        briefs.submit(bot, (body.get("user") or {}).get("id", ""), view)
+
     @app.view(feedback.VIEW)
     def typed(ack, body, view):
         ack()
@@ -703,6 +746,8 @@ def main() -> None:
     resumed = bot.resume()
     if resumed:
         log.info("picked up %d job(s) from before the restart", resumed)
+    if engine.enabled() and suggestions.enabled():
+        threading.Thread(target=suggestions.worker, args=(bot,), daemon=True, name="suggestions").start()
     threading.Thread(target=bot.worker, daemon=True, name="jobs").start()
     threading.Thread(target=bot.film_worker, daemon=True, name="films").start()
     log.info("neat-content bot connecting over Socket Mode")

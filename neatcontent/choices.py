@@ -58,7 +58,12 @@ def load(out_dir: Path) -> dict:
             choices.append({"label": text(c["label"], 70), "then": text(c["then"], 1900),
                             "note": text(c.get("note"), 300), "image": text(c.get("image"), 200)})
     remember = [rule_text(r) for r in (doc.get("remember") if isinstance(doc.get("remember"), list) else []) if rule_text(r)]
-    return {"question": text(doc.get("question"), 2900), "choices": choices, "remember": remember[:2], "questions": questions(doc.get("questions"))}
+    cleaned = {"question": text(doc.get("question"), 2900), "choices": choices, "remember": remember[:2]}
+    hint = doc.get("voice_hint")
+    if isinstance(hint, dict):
+        cleaned["voice_hint"] = {"style": text(hint.get("style"), 30), "evidence": text(hint.get("evidence"), 180)}
+    cleaned["questions"] = questions(doc.get("questions"))
+    return cleaned
 
 
 def questions(value) -> list[dict]:

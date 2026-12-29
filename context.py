@@ -19,7 +19,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 OUT = HERE / "build"
 TOP = ("Dockerfile", "requirements.txt")
-FOLDERS = ("neatcontent", "library", "bin", "pack", "skill", "scripts", "tests", "boot")
+FOLDERS = ("clients", "neatcontent", "library", "bin", "pack", "skill", "scripts", "tests", "boot")
 
 
 def git(*args: str) -> str:
@@ -39,6 +39,7 @@ def stage(out: Path = OUT) -> Path:
         dest = root / name
         dest.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(HERE / name, dest)
+        dest.chmod(0o755 if runnable(dest, root) else 0o644)
     (root / "neatcontent" / "build_info.json").write_text(json.dumps(build_info(root), indent=1))
     return root
 

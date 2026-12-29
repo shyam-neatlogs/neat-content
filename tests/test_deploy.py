@@ -136,6 +136,23 @@ class SecretsTest(unittest.TestCase):
 
     GOOD = "# note\nSLACK_BOT_TOKEN=xoxb-1-abc\nSLACK_APP_TOKEN=xapp-1-abc\nNEATCONTENT_ALLOWED_USERS=U0BQGTEFA9Z,U0CK65L3R2M\n"
 
+    def test_optional_pilot_flags_are_strict_and_off_by_default(self):
+        good = self.GOOD + "NEATCONTENT_ENGINE=1\nNEATCONTENT_SUGGESTIONS=1\nNEATCONTENT_ROUTER=1\n"
+        self.write(good)
+        self.assertEqual(agent37.read_secrets(self.path)["NEATCONTENT_ROUTER"], "1")
+        for bad in (self.GOOD + "NEATCONTENT_BRIEFS=1", good + "NEATCONTENT_WATCH=1", good + "NEATCONTENT_BRIEFS=yes"):
+            self.write(bad)
+            with self.assertRaises(SystemExit):
+                agent37.read_secrets(self.path)
+
+    def test_mcp_port_is_optional_and_loopback_only(self):
+        self.write(self.GOOD + "NEATCONTENT_ENGINE=1\nNEATCONTENT_MCP_PORT=8844")
+        self.assertEqual(agent37.read_secrets(self.path)["NEATCONTENT_MCP_PORT"], "8844")
+        for port in ("0", "65536", "0.0.0.0:8844"):
+            self.write(self.GOOD + "NEATCONTENT_ENGINE=1\nNEATCONTENT_MCP_PORT=" + port)
+            with self.assertRaises(SystemExit):
+                agent37.read_secrets(self.path)
+
     def test_reads_a_private_file(self):
         self.write(self.GOOD)
         self.assertEqual(sorted(agent37.read_secrets(self.path)),

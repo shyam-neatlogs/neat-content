@@ -22,7 +22,7 @@ import time
 import urllib.request
 from pathlib import Path
 
-from . import feedback, jobs, personas, samples, slackui
+from . import engine, feedback, jobs, personas, samples, slackui, suggestions
 
 log = logging.getLogger("neatcontent.learn")
 
@@ -77,6 +77,12 @@ def someone_elses(user: str, links: dict) -> bool:
 
 # ---- posts --------------------------------------------------------------------------------
 def post(platform: str, date: str, text: str, url: str = "", kind: str = "orig", likes=0, quoted: str = "", ident: str = "") -> dict:
+    if platform == "x" and date and not str(date)[:4].isdigit():
+        from email.utils import parsedate_to_datetime
+        try:
+            date = parsedate_to_datetime(str(date)).astimezone(datetime.timezone.utc).date().isoformat()
+        except (ValueError, TypeError, OverflowError):
+            pass  # undated rows cannot trigger a notification
     text = re.sub(r"\s*https://t\.co/\w+\s*$", "", html.unescape(text or "")).strip()
     return {"platform": platform, "date": (date or personas.today())[:10], "kind": kind, "likes": int(likes or 0), "text": text,
             "quoted": html.unescape(quoted or "").strip(), "url": url,
@@ -292,7 +298,10 @@ def show_card(bot, channel: str, thread: str, user: str, links: dict | None = No
     links = given or people().get(user) or {}
     bot.follow(channel, thread)
     bot.store.learning(user, channel, thread, "asked")
-    say(bot, channel, thread, *card(user, links, bool(os.environ.get("FIRECRAWL_API_KEY"))))
+    title, blocks = card(user, links, bool(os.environ.get("FIRECRAWL_API_KEY")))
+    if engine.enabled():
+        blocks.append(section(engine.HELP))
+    say(bot, channel, thread, title, blocks)
 
 
 def on_message(bot, event: dict) -> bool:
@@ -300,6 +309,11 @@ def on_message(bot, event: dict) -> bool:
     user, channel = event.get("user", ""), event["channel"]
     thread = event.get("thread_ts") or event["ts"]
     raw = jobs.clean_ask(event.get("text", ""))
+    if engine.enabled() and suggestions.enabled() and suggestions.message(
+            bot, user, channel, event["ts"], (event.get("text") or "").strip() if channel.startswith("D") else raw):
+        return True
+    if engine.enabled() and engine.on_message(bot, user, channel, event["ts"], raw):
+        return True
     bare = URL.sub("", raw).strip()
     links = links_in(raw)
     if waiting(bot, channel, thread, user):
@@ -314,7 +328,7 @@ def on_message(bot, event: dict) -> bool:
         return False
     if ASK_FORGET.search(bare):
         say(bot, channel, thread, "Forget your voice?", [
-            section("This deletes your saved posts, habits and rules. It can't be undone."),
+            section("This deletes your saved posts, habits, rules, reviewed work and outcome notes. It can't be undone."),
             {"type": "actions", "elements": [feedback.button(FORGET, "Delete them", user, "danger"), feedback.button(KEEP, "Keep them", user)]}])
         return True
     if ASK.search(bare):
@@ -377,12 +391,17 @@ def work(bot, job: jobs.Job) -> jobs.Result:
 
 
 def forget(bot, user: str) -> None:
+    def erase(db):
+        for table in ("watches", "seen_public", "routes", "team_updates", "author_forms", "brief_threads", "intake_settings", "voice_reviews", "writing_turns", "edit_patterns", "post_outcomes", "interests", "stories", "suggestions"):
+            if db.execute("select 1 from sqlite_master where type='table' and name=?", (table,)).fetchone():
+                db.execute(f"delete from {table} where user=?", (user,))
+    bot.store.run(erase)
     folder = personas.folder_of(bot.home, user)
     for path in (folder, Path(bot.home) / "holdout" / folder.name, Path(bot.home) / "learn" / folder.name):
         if path.is_dir() and not path.is_symlink():
             shutil.rmtree(path)
-    for rule in bot.store.rules(user):
-        bot.store.set_rule(rule["id"], "undone")
+    bot.store.run(lambda db: db.execute(
+        "update rules set status='undone' where user=? and status in ('pending','active')", (user,)))
 
 
 def on_press(bot, body: dict) -> None:
@@ -398,6 +417,10 @@ def on_press(bot, body: dict) -> None:
     if owner != user:  # a voice is its owner's to give, to judge and to delete
         bot.whisper(channel, thread, user, "Only the person this is about can answer that.")
         return
+    if engine.enabled() and aid.startswith("neatcontent_learn_brief_"):
+        from . import briefs
+        briefs.open_view(bot, user, channel, thread, aid, rest, body.get("trigger_id", ""))
+        return
     name = bot.name_of(user)
 
     def replace(line: str) -> None:
@@ -406,7 +429,18 @@ def on_press(bot, body: dict) -> None:
         except Exception as error:
             log.warning("could not update the message: %s", slackui._err(error))
 
-    if aid == OPEN:
+    if engine.enabled() and suggestions.enabled() and aid.startswith(suggestions.PREFIX):
+        line = suggestions.press(bot, user, channel, thread, action, rest, aid)
+        if line:
+            replace(line)
+    elif engine.enabled() and aid in (engine.ACCEPT, engine.DECLINE, engine.REVERT):
+        saved = engine.decide(bot, user, aid, rest, name)
+        if saved is True:
+            bot.client.chat_update(channel=channel, ts=message.get("ts"), text="Saved for your drafts.",
+                                   blocks=[section("Saved for your drafts."), engine.actions(user, rest, True)])
+        elif saved is False:
+            replace("Removed." if aid == engine.REVERT else "Not saved.")
+    elif aid == OPEN:
         show_card(bot, channel, thread, user)
     elif aid == USE:
         linkedin, _, x = rest.partition("|")

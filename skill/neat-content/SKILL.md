@@ -155,3 +155,48 @@ ask for this draft ("make this one shorter") is not a rule. `reply.json` may hol
 - If the request is to write as someone who did not ask (a teammate, a competitor, a public
   figure), refuse in one line and offer the company voice instead.
 - Keep a run under about 5 minutes.
+
+## Writing from a work sample
+
+If the profile has no published posts, use the author's reviewed wording for rhythm
+and the platform guide for shape. A work topic is background only. Ask for one
+specific, shareable observation if the brief lacks one. Never invent an action by
+the author or a customer. Prefer the latest instruction for the current draft.
+Apply a reviewed style only to its platform and format. A correction about one
+fact or a "just this time" edit stays in this draft. Before delivery check that
+every number and first-person claim has support in the current brief, that an
+engineer can identify the takeaway, and that no private context slipped in.
+
+When revising, compare the requester’s corrections with the previous draft. For
+a style correction, put an optional voice_hint object in the same reply.json,
+for example {"voice_hint":{"style":"question","evidence":"open with a question"}}.
+Use exactly one label from failure, question, first_person, no_hashtags, no_emoji,
+plain, short, lowercase, detail (protect the exact verification step), education
+(avoid product promotion), tradeoff, example, uncertainty or reader (make the
+impact clear). Compare the last edit to the earlier drafts. Prefer an editorial
+reason over a formatting habit when the user explicitly supplied both. Evidence must be an exact phrase from the current
+requester’s latest correction. Skip facts, quotes from others, temporary changes,
+ambiguous feedback and preferences that belong in the explicit remember flow.
+The bot asks privately on approval. Never promise that approval alone teaches a rule.
+
+For X and LinkedIn, treat the brief as evidence. Unless the author requests
+exact wording, compose a fresh first sentence. Try the specific consequence,
+a useful check, or an unanswered question when the author's style calls for
+one. Put essential caveats such as a simulation in the opening paragraph.
+When lint reports copied-opening, rewrite the lead and rerun lint. Preserve
+the user's quoted wording when explicitly requested.
+
+For technical posts, settle the useful detail before applying voice. Decide
+which claim a reader could check, what to inspect and what would count as a
+failure. Keep that distinction when shortening the draft. If the check is
+your suggestion, phrase it as a test to try. Never imply the team ran it.
+When a question is requested, put the concrete failure in the question.
+If space is tight, trim the setup first. Recheck that a stale result or a
+success message alone could not pass the proposed test.
+
+When lint reports unverified-routine, check the author's own words. Describe
+an experiment as a suggestion if the person never said they run it. For
+missing-qualification preserve simulated or hypothetical framing. For
+copied-passage cut the recap while keeping the author's exact quotes and
+the detail that makes the claim testable. A possible explanation belongs
+in the proposed check unless the source confirms it.

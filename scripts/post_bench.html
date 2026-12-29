@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>Draft check · neatlogs</title>
+<style>
+*{box-sizing:border-box}body{background:#f6f5ef;color:#17332d;font:16px/1.5 system-ui,sans-serif;margin:0}
+main{width:min(1120px,94%);margin:0 auto 36px}header,nav,.bar{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+header{padding:20px 0;border-bottom:1px solid #cad1c8}header b{letter-spacing:-1px;font-size:21px}
+small,footer,summary{font-size:14px;color:#476258}h1{font:normal clamp(36px,5vw,58px)/1.12 Georgia,serif;letter-spacing:-1.4px;margin:26px 0 8px}p{margin:6px 0 14px}
+h2{font-size:18px;margin:0}button,select,textarea{font:inherit;color:inherit}button,select{cursor:pointer;border:1px solid #bdcbc1;background:white;border-radius:8px;padding:8px 13px;font-size:14px;font-weight:600}
+button[aria-pressed=true],button:hover{background:#154c41;color:white}nav{gap:5px}
+.grid{display:grid;grid-template-columns:1fr 1.1fr;gap:18px;margin:22px 0}section{background:white;border:1px solid #d5dcd2;border-radius:16px;padding:22px;min-width:0}
+textarea{resize:vertical;width:100%;min-height:215px;padding:15px;border:1px solid #b4c5b9;background:#fafbf8;border-radius:10px;margin:17px 0 5px;line-height:1.55}
+:focus-visible{outline:3px solid #b36218;outline-offset:2px}
+#tip{background:#e7f4e6;border-radius:10px;padding:13px 16px;margin:16px 0 0;font-size:15px}#tip.warn{background:#ffecd7}#count{font-size:14px;font-variant-numeric:tabular-nums}
+table{width:100%;border-collapse:collapse;text-align:right;margin:6px 0 12px;font-size:15px;font-variant-numeric:tabular-nums}td,th{padding:10px 3px;border-bottom:1px solid #e0e6df}th{font-weight:550}tr>:first-child{text-align:left}thead{color:#486055;font-size:13px}
+td:nth-child(2){font-weight:700;color:#0a674d;background:#f0f8f2}#desc{font-size:14px;color:#486055;margin:12px 0}footer{border-top:1px solid #cad1c8;padding:15px 0}summary{cursor:pointer;font-weight:650}
+@media(max-width:820px){.grid{grid-template-columns:1fr}section{padding:15px}th,td{font-size:13px}.grid{gap:12px}header{padding:12px 0}textarea{min-height:180px}select{max-width:100%}}
+</style></head>
+<body><main>
+<header><b>neatlogs / content</b><small>Offline · No uploads or saved drafts</small></header>
+<h1>Would this sound like you?</h1>
+<p>Compare a draft with the selected author’s published originals. Check the substance before you copy a habit.</p>
+<div class="grid"><section>
+<div class="bar"><h2><label for="draft">Your draft</label></h2><nav aria-label="Platform"><button id="x" aria-pressed="true">X</button><button id="linkedin" aria-pressed="false">LinkedIn</button></nav></div>
+<textarea id="draft" autocomplete="off" spellcheck="false" placeholder="Paste a draft or try a fictional example."></textarea>
+<div class="bar"><span id="count"></span><nav aria-label="Editing"><button id="sample">Try example</button><button id="clear">Clear</button></nav></div>
+<div id="tip" role="status"></div>
+</section><section>
+<div class="bar"><h2>Archive comparison</h2><select id="metric" aria-label="Select top posts by"><option value="high">Top by likes</option><option value="rate">Top by likes per view</option></select></div>
+<p id="desc"></p>
+<table><thead><tr><th scope="col">Signal</th><th scope="col">Draft</th><th scope="col">All</th><th scope="col">Top</th></tr></thead><tbody id="body"></tbody></table>
+<small id="range"></small>
+</section></div>
+<footer><details><summary>How to read the numbers</summary><p>Each percentage is the share of distinct originals showing that habit. A question must appear before the first full stop, exclamation or line break. First person includes I, my, me, we, our and us. A lowercase start means the very first character is a lowercase English letter. Word counts use whitespace. X length counts links as 23 characters and estimates Unicode length.</p>
+<p>Top means the highest quarter, including ties at the cutoff. Likes favor reach. Likes per view can favor very small audiences. Exposure, timing, media and topic vary. These numbers describe this archive and cannot forecast the reach or accuracy of your draft. No posts, replies or author identifiers are embedded here.</p></details></footer>
+</main>
+<script>
+const stats=__REFERENCE__, el=id=>document.getElementById(id);
+let platform='x';
+const signals=[['lower','Lowercase start',/^[a-z]/],['question','Opens with a question',/^[^.!?\n]*\?/],['first','First person',/\b(i|my|me|we|our|us)\b/i],['lines','Multiple lines',/\n/],['tag','Hashtag',/(?:^|[^\w])#\w/]];
+function update(){
+ const x=platform==='x', data=stats[platform], a=data.all;
+ el('metric').options[1].disabled=!data.rate;
+ if(!data.rate)el('metric').value='high';
+ const rate=el('metric').value==='rate', top=rate?data.rate:data.high;
+ for(const name of ['x','linkedin'])el(name).setAttribute('aria-pressed',String(name===platform));
+ const text=el('draft').value.trim(), words=text?text.split(/\s+/).length:0;
+ const len=Array.from(x?text.replace(/https?:\/\/\S+/gi,'x'.repeat(23)):text).length;
+ const cap=x?280:3000;
+ el('count').textContent=words+' words · ≈ '+len+' / '+cap+' chars';
+ el('desc').textContent=top.count+' of '+a.count+' originals · '+(rate?'at least '+top.cutoff.toFixed(2)+' likes per 100 views':top.cutoff+'+ likes')+'.'+(!data.rate?' No view data available.':'');
+ el('body').replaceChildren();
+ function row(items){const tr=el('body').insertRow();for(const item of items)tr.insertCell().textContent=item}
+ row(['Words (median)',words||'—',a.median,top.median]);
+ const rare=[];
+ for(const [key,label,re] of signals){
+   const hit=re.test(text);
+   row([label,text?(hit?'Yes':'No'):'—',a[key]+'%',top[key]+'%']);
+   if(hit&&a[key]<20)rare.push(label.toLowerCase());
+ }
+ el('range').textContent='The middle half of originals spans '+a.low+'–'+a.high+' words. For the top group it’s '+top.low+'–'+top.high+' words.';
+ let tips=[];
+ if(len>cap)tips.push('Over the standard length. Cut setup before cutting evidence.');
+ if(/\b(like and share|comment below|agree\?|game[- ]changer|revolutionary)\b/i.test(text))tips.push('Replace generic promotion with a specific outcome.');
+ if(rare.length)tips.push('Uncommon here ('+rare.join(', ')+'). Keep it only if it earns its place.');
+ if(words>a.high)tips.push('Longer than most originals. Can the first two lines do the work of one?');
+ if(/\d/.test(text))tips.push('Verify each number against its source and include its context.');
+ el('tip').className=len>cap?'warn':'';
+ el('tip').textContent=text?[...tips,'Before posting, can a reader tell what happened, what you observed and what they can try?'].join(' '):'Start with an observation you can defend. Add the detail that would let another person check it.';
+}
+for(const name of ['x','linkedin'])el(name).onclick=()=>{platform=name;update()};
+el('draft').oninput=el('metric').onchange=update;
+el('clear').onclick=()=>{el('draft').value='';update();el('draft').focus()};
+el('sample').onclick=()=>{if(el('draft').value.trim()&&!confirm('Replace the current draft with a fictional example?'))return;
+el('draft').value=platform==='x'?'can an old file make a failed export look successful?\n\nin a simulation, write access expired and the tool still reported success. try exporting a unique value and check for that value in the destination.':'In a simulation, our export tool reported success after write access expired.\n\nChecking whether the file exists can miss this. An older export might still be there.\n\nI’d try exporting a unique value and check for that exact value in the destination.'; update()};
+update();
+</script></body></html>

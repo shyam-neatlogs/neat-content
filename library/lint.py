@@ -79,6 +79,46 @@ def check(text: str, platform: str, rules: dict, person: dict | None = None) -> 
     return found
 
 
+def copied_opening(post: str, ask: str) -> bool:
+    """Spot a copied lead without logging the possibly private source text."""
+    if re.search(r"\b(verbatim|word for word|exact words|exactly as|keep the opening|start with|open with)\b", ask, re.I):
+        return False
+    opening = re.findall(r"\w+", post.casefold())[:5]
+    source = " ".join(re.findall(r"\w+", ask.casefold()))
+    return len(opening) == 5 and " " + " ".join(opening) + " " in " " + source + " "
+
+
+GENERIC_QUESTION = re.compile(
+    r"^(?:would|could|can|does) (?:you|your (?:ai )?(?:agent|system|team)) "
+    r"(?:ever )?(?:catch|spot|notice|detect|handle) (?:this|that|it|a false success|the problem|the issue)\?",
+    re.I,
+)
+
+
+QUALIFIER = re.compile(r"\b(?:simulat\w+|synthetic|mock(?:ed)?|sandbox)\b", re.I)
+
+
+ROUTINE = re.compile(
+    r"\b(?:i|we) (?:always |usually )?(?:check|run|assert|inspect|play|put|pass|load|isolate|compare|start|book|pin|test|verify)\b",
+    re.I,
+)
+
+
+def routine_claim(post, ask):
+    """A suggested test can sound like a claim about the author's real work."""
+    return any(hit.group().casefold() not in ask.casefold() for hit in ROUTINE.finditer(post))
+
+
+def copied_passage(post, ask):
+    """Find a long verbatim recap hidden behind a fresh hook."""
+    if re.search(r"\b(verbatim|word for word|exact words|exactly as|quote|keep the wording)\b", ask, re.I):
+        return False
+    tokens = re.findall(r"\w+", post.casefold())
+    source = re.findall(r"\w+", ask.casefold())
+    spans = {tuple(source[i:i + 9]) for i in range(len(source) - 8)}
+    return any(tuple(tokens[i:i + 9]) in spans for i in range(len(tokens) - 8))
+
+
 def main(argv) -> int:
     parser = argparse.ArgumentParser(prog="lint", description="Check a draft before it is shown.")
     parser.add_argument("--platform", required=True)
@@ -101,10 +141,33 @@ def main(argv) -> int:
             errors += 1
             continue
         found = check(text, args.platform, rules, person)
+        if args.platform in ("x", "linkedin"):
+            for n, post in enumerate(split_posts(text), 1):
+                if copied_opening(post, os.getenv("NEATCONTENT_ASK", "")):
+                    found.append({"severity": "warn", "id": "copied-opening", "post": n,
+                                  "message": "Your opening repeats the brief. Lead with the consequence or an "
+                                             "actionable check in your own words. Keep evidence and caveats intact."})
+                ask = os.getenv("NEATCONTENT_ASK", "")
+                if routine_claim(post, ask):
+                    found.append({"severity": "warn", "id": "unverified-routine", "post": n,
+                                  "message": "Verify the author actually does this. For a suggested check use "
+                                             "a conditional or invitation instead."})
+                if copied_passage(post, ask):
+                    found.append({"severity": "warn", "id": "copied-passage", "post": n,
+                                  "message": "Check for a recap lifted from the brief. Keep exact quotes and terms."})
+                # A standalone question makes no report of an observed outcome.
+                question_only = bool(re.fullmatch(r"[^.!?\n]+\?", post))
+                if QUALIFIER.search(ask) and not QUALIFIER.search(post) and not question_only:
+                    found.append({"severity": "warn", "id": "missing-qualification", "post": n,
+                                  "message": "Check whether the example was simulated. Preserve that distinction."})
+                if GENERIC_QUESTION.match(post):
+                    found.append({"severity": "warn", "id": "generic-question", "post": n,
+                                  "message": "Name the specific action or failure in your question. "
+                                             "Keep the check that distinguishes success from failure."})
         many = len(split_posts(text)) > 1
         for f in found:
             where = f" (post {f['post']})" if many else ""
-            quoted = f' Found: "{f["match"]}"' if f["match"] else ""
+            quoted = f' Found: "{f["match"]}"' if f.get("match") else ""
             print(f"{f['severity'].upper()} {f['id']}{where}: {f['message']}{quoted}")
         errors += sum(f["severity"] == "error" for f in found)
         if not found:

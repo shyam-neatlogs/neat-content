@@ -9,12 +9,13 @@ import unittest
 import urllib.error
 import urllib.request
 from pathlib import Path
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 os.environ["NEATCONTENT_SKILL"] = "/nonexistent"
 
-from neatcontent import app, mcp  # noqa: E402
+from neatcontent import app, engine, mcp  # noqa: E402
 from tests.test_bot import FakeSlack  # noqa: E402
 from tests.test_feedback import buttons, writer  # noqa: E402
 
@@ -111,7 +112,7 @@ class McpTests(unittest.TestCase):
         with self.assertRaises(mcp.ToolError):
             self.api.give_feedback("U1", made["job_id"], "meh")
 
-    def test_approving_a_revision_saves_what_changed_from_the_first_draft(self):
+    def approve_revision(self):
         stamps = iter(f"{n}.1" for n in range(500, 600))  # like Slack: every message has its own time
         self.slack.chat_postMessage = lambda **kw: {"ts": next(stamps)}
         made = self.api.create_content("U1", "x post about replay")
@@ -119,7 +120,21 @@ class McpTests(unittest.TestCase):
         again = self.api.revise_content("U1", made["job_id"], "shorter")
         self.bot.work_one()
         self.assertFalse(self.api.give_feedback("U1", made["job_id"], "approve")["saved_what_changed"])  # as it was
-        self.assertTrue(self.api.give_feedback("U1", again["job_id"], "approve")["saved_what_changed"])
+        return self.api.give_feedback("U1", again["job_id"], "approve")["saved_what_changed"]
+
+    @patch.dict(os.environ, NEATCONTENT_ENGINE="1")
+    def test_revision_needs_a_separate_voice_confirmation(self):
+        engine.init(self.bot.store)
+        self.assertFalse(self.approve_revision())
+        self.assertEqual(list((self.home / "personas" / "U1" / "contrast").glob("*/*.md")), [])
+        self.assertEqual(engine.entries(self.bot, "U1"), [])
+        review, = self.bot.store.rows("select id from voice_reviews where user='U1' and status='pending'")
+        engine.decide(self.bot, "U1", engine.ACCEPT, str(review["id"]), "Asha")
+        self.assertIn("Prefer shorter sentences", self.api.get_voice_context("U1", "x")["voice"])
+
+    @patch.dict(os.environ, NEATCONTENT_ENGINE="0")
+    def test_approving_a_revision_saves_what_changed_from_the_first_draft(self):
+        self.assertTrue(self.approve_revision())
         pair = list((self.home / "personas" / "U1" / "contrast" / "x").glob("*.md"))[0].read_text()
         self.assertIn("first draft", pair)
         self.assertIn("second draft", pair)
@@ -220,7 +235,16 @@ class HttpTests(unittest.TestCase):
                 self.call({"jsonrpc": "2.0", "id": 1, "method": "tools/list"}, token=token)
             self.assertEqual(caught.exception.code, 401)
 
+    @patch.dict(os.environ, NEATCONTENT_ENGINE="0")
     def test_handshake_list_and_call(self):
+        self.check_tools([])
+
+    @patch.dict(os.environ, NEATCONTENT_ENGINE="1")
+    def test_handshake_with_personalization(self):
+        engine.init(self.bot.store)
+        self.check_tools(["propose_voice", "whoami", "record_outcome", "content_sweep"])
+
+    def check_tools(self, extra):
         status, hello = self.call({"jsonrpc": "2.0", "id": 1, "method": "initialize",
                                    "params": {"protocolVersion": "2025-06-18", "capabilities": {},
                                               "clientInfo": {"name": "t", "version": "1"}}})
@@ -231,7 +255,7 @@ class HttpTests(unittest.TestCase):
         status, listed = self.call({"jsonrpc": "2.0", "id": 2, "method": "tools/list"})
         names = [t["name"] for t in listed["result"]["tools"]]
         self.assertEqual(names, ["create_content", "get_job", "revise_content", "cancel_job", "give_feedback",
-                                 "get_voice_context"])
+                                 "get_voice_context", *extra])
         self.assertTrue(all(t["inputSchema"]["type"] == "object" and t["description"] for t in listed["result"]["tools"]))
         status, made = self.call({"jsonrpc": "2.0", "id": 3, "method": "tools/call",
                                   "params": {"name": "create_content", "arguments": {"request": "x post about replay"}}})
