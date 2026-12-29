@@ -189,6 +189,32 @@ class FilmTests(unittest.TestCase):
         filmkit.whole(self.home / "fine.png")
         self.assertEqual((self.home / "fine.png").read_bytes(), before)
 
+    def test_nonsense_subtitles_in_a_talking_shot_are_noticed(self):
+        from PIL import Image, ImageDraw
+        still = self.home / "still.png"
+        Image.new("RGB", (640, 360), (30, 40, 60)).save(still)
+        said = Image.open(still)
+        ImageDraw.Draw(said).text((200, 320), "ROL PRAT ISADEER TIPS", fill="white", font_size=26)
+        said.save(self.home / "said.png")
+        for name, bad in (("still", False), ("said", True)):
+            clip = self.home / f"{name}.mp4"
+            edit.ff("-loop", "1", "-i", str(self.home / f"{name}.png"), "-t", "1", "-r", "10", "-pix_fmt", "yuv420p", str(clip))
+            self.assertEqual(filmkit.written(clip, still) >= filmkit.WRITING, bad)
+        made = []
+        with mock.patch.object(filmkit, "fetch", lambda path, body, out: made.append(out)), mock.patch.object(filmkit, "inline", str), mock.patch.object(filmkit, "written", side_effect=[0.05, 0.0]):
+            self.assertEqual(filmkit.moving(self.plan(), {**self.plan()["shots"][1]}, still, self.home / "v.wav", self.home), made[1])
+        self.assertEqual(len(set(made)), 2)
+
+    def test_a_recording_slows_down_when_the_voice_takes_longer(self):
+        plan = self.plan(shots=[{"kind": "screen", "seconds": 4, "file": "screens/experiment-race.mp4", "speed": 0.5, "from_second": 4.8, "tell": "Race", "who": "Kabir", "line": "What a shot."}] * 2)
+        shots = filmkit.timeline(plan, {1: {"clip": "r.mp4", "voice": "v", "words": [("shot", 0, 7.58)]}, 2: {"clip": "r.mp4"}})
+        self.assertAlmostEqual(shots[0]["dur"] * shots[0]["speed"], 2.0, places=1)  # the same part of the recording
+        self.assertEqual(shots[1]["speed"], 0.5)
+
+    def test_no_word_is_left_alone_on_the_screen(self):
+        words = [(w, i * 0.3, i * 0.3 + 0.25) for i, w in enumerate("It never checks if you're a member.".split())]
+        self.assertEqual([len(g) for g in edit.groups(words, 6)], [3, 4])
+
     def test_two_voices_never_overlap_when_a_clip_failed(self):
         plan = self.plan(shots=[PLAN["shots"][1]] * 2)
         words = [("I", 0, 0.94)]

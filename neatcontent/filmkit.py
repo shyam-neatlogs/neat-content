@@ -183,7 +183,7 @@ def shot_prompt(plan: dict, shot: dict) -> str:
     else:
         face += " Faces and hands stay in the upper four fifths of the picture. The desk, floor or clothes go on right down to the lower edge."
     return (f"One frame of a film, {plan['style']}. {shot['camera'] or 'Medium shot'}. {shot['see']}{face} {people} Place: {shot.get('place') or plan['world']}. "
-            f"What the shot says wins over the place: something it calls gone, empty or broken is gone, empty or broken. {len(seen)} "
+            f"A thing somebody wears exists once: nobody holds a second one. What the shot says wins over the place: something it calls gone, empty or broken is gone, empty or broken. {len(seen)} "
             f"of the reference people are in this shot, with the same faces, hair and exactly the same clothes, also in the dark; everybody "
             f"else has a clearly different face, age and clothes. Exactly the art style of the reference pictures, never a photograph. One single "
             f"picture that fills the frame to every edge: no panels, no speech bubbles, no split screen, no border, no empty strip along any edge. Rich saturated colour, one warm "
@@ -316,17 +316,44 @@ def length(path: Path) -> float:
     return int(h) * 3600 + int(m) * 60 + float(s)
 
 
+WRITING = 0.003  # measured on six real clips: clean ones up to 0.0001, ones with subtitles from 0.0077
+
+
+def written(clip: Path, still: Path) -> float:
+    """How much of the lower part turned white that was not white in the picture we sent: subtitles nobody asked for."""
+    from PIL import Image, ImageChops
+    size, most = (640, 360), 0.0
+    with Image.open(still) as img:
+        before = img.convert("L").resize(size)
+    for part in (0.3, 0.6, 0.85):
+        shot = clip.with_name(f"{clip.stem}-look.png")
+        edit.ff("-ss", f"{length(clip) * part:.2f}", "-i", str(clip), "-frames:v", "1", "-vf", "scale=640:360", str(shot))
+        with Image.open(shot) as img:
+            now = img.convert("L")
+        shot.unlink()
+        new = ImageChops.multiply(now.point(lambda v: 255 if v > 225 else 0), before.point(lambda v: 255 if v < 150 else 0)).crop((0, 240, 640, 360))
+        most = max(most, new.histogram()[255] / (640 * 120))
+    return most
+
+
 def moving(plan: dict, shot: dict, still: Path, voice: Path | None, folder: Path) -> Path | None:
     """The shot as a clip."""
     if shot["kind"] == "talk" and voice:
-        out = place(folder, "clips", name("talk", still.name, voice.name), ".mp4")
-        return fetch("flows/video", {"model_id": TALK, "image": inline(still), "audio": inline(voice)}, out)
+        tries = []
+        for again in range(2):  # this model takes no words, and now and then it writes subtitles of its own into the picture
+            out = place(folder, "clips", name("talk", still.name, voice.name, "1080p", again), ".mp4")
+            fetch("flows/video", {"model_id": TALK, "image": inline(still), "audio": inline(voice), "resolution": "1080p"}, out)
+            tries.append((written(out, still), out))
+            if tries[-1][0] < WRITING:
+                return out
+            log.warning("a talking shot came back with writing in it: %.4f", tries[-1][0])
+        raise RuntimeError("the talking model wrote on the picture twice")  # a still with a slow zoom is better than nonsense words
     secs = 4 if shot["seconds"] <= 3.8 else 6 if shot["seconds"] <= 5.8 else 8
     prompt = (f"{shot['see']} {shot['camera']}. The movement starts at once and something clearly changes. {plan['style']}. Faces, clothes and room stay "
-              f"exactly as in the first frame. No writing or captions appear.")
+              f"exactly as in the first frame. No writing, logos or captions appear.")
     out = place(folder, "clips", name("move", still.name, prompt, secs), ".mp4")
     return fetch("flows/video", {"model_id": MOVE, "prompt": prompt, "aspect_ratio": plan["ratio"], "duration_secs": secs,
-                                 "resolution": "1080p", "generate_audio": False, "start_frame": inline(still)}, out)
+                                 "resolution": "1080p", "generate_audio": False, "negative_prompt": "text, letters, captions, subtitles, logos, watermark", "start_frame": inline(still)}, out)
 
 
 def sound(text: str, seconds: float, folder: Path, music: bool = False) -> Path:
@@ -363,6 +390,8 @@ def timeline(plan: dict, parts: dict) -> list[dict]:
             cut = min((b for _, b, _ in words_[1:]), key=lambda b: abs(b - dur * 0.45), default=None)
             cut = round(cut * edit.FPS) / edit.FPS if cut and 0.8 < cut < dur - 0.8 else None
             punches += bool(cut)
+        if s["kind"] == "screen" and p.get("clip") and dur > s["seconds"]:  # the voice took longer: slow the recording, so it still shows what was planned
+            s = {**s, "speed": round(max(s.get("speed", 1) * s["seconds"] / dur, 0.25), 3)}
         shots.append({**s, **p, "at": at, "dur": dur, "lead": lead, "cut": cut, "side": side(plan, s)})
         at += dur
     return shots
