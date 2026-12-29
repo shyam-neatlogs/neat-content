@@ -20,7 +20,7 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
-from . import choices, feedback, film, jobs, learn, mcp, personas, progress, slackui
+from . import choices, edit, feedback, film, jobs, learn, mcp, personas, progress, slackui
 from .store import Store
 
 log = logging.getLogger("neatcontent")
@@ -29,8 +29,8 @@ QUEUED = "Queued. {n} ahead of this one."
 NOT_ALLOWED = "Sorry, I only take requests from approved people for now."
 
 MAX_INPUT_FILES = 8
-MAX_INPUT_BYTES = 20 * 1024 * 1024
-INPUT_KINDS = ("image/", "application/pdf", "text/")
+MAX_INPUT_BYTES = 45 * 1024 * 1024
+INPUT_KINDS = ("image/", "application/pdf", "text/", "video/mp4", "video/quicktime", "video/webm")
 MAX_CONTEXT_CHARS = 30000
 NOT_YOURS = "Only the person who asked for this can answer it. Mention me to get a draft of your own."
 SAME_PIECE = 0.1  # share of words two drafts must have in common to count as the same piece, reworked
@@ -242,6 +242,8 @@ class Bot:
         with self.opener.open(req, timeout=60) as resp:
             data = resp.read(MAX_INPUT_BYTES + 1)[:MAX_INPUT_BYTES]
         path.write_bytes(data)
+        if mime.startswith("video/"):
+            edit.contact_sheet(path)
         return path
 
     def context(self, job: jobs.Job) -> str:
@@ -269,7 +271,8 @@ class Bot:
                         log.warning("download failed: %s", type(error).__name__)
                 if path:
                     saved += 1
-                    files.append(f"[attached {f.get('name')}: saved at {path}]")
+                    sheet = path.with_name(path.name + ".sheet.jpg")
+                    files.append(f"[attached {f.get('name')}: saved at {path}]" + (f" [one picture every {edit.SHEET_EVERY} seconds of it: {sheet}]" if sheet.is_file() else ""))
                 else:
                     files.append(f"[attached {f.get('name')} ({f.get('mimetype', 'file')}), not downloaded]")
             lines.append(f"{who}: {text}" + ("\n  " + "\n  ".join(files) if files else ""))

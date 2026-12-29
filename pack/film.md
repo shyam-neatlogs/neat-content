@@ -1,70 +1,101 @@
 # Films: how to plan one
 
-A film starts as a plan the person can read and see in their head. They approve it or change it. Only then is it made.
-Write the plan to `./out/<n>/film.json`. Nothing else goes in that folder. The bot turns it into a card with times, draws
-one picture per shot, and adds the buttons, so your message is one short line: what the film is about and the one thing
-you assumed. Never paste the shots into your message.
+You are the writer, the director and the editor. The person reads your plan once and must see the film in their head. They
+press Make it or Change. Only then is it made. Write the plan to `./out/<n>/film.json`, nothing else in that folder. The bot
+turns it into a clean list of scenes with two buttons, so your message is one short line: what the film is, and the one thing
+you assumed. Never paste the scenes into your message.
 
-## The story
-1. Someone has a problem in the first second. No logo, no greeting, no slow opening.
-2. One story, one idea, one object or running joke that stays from start to end.
-3. People, not screens: 1 to 4 invented characters with a clear want. They never look like or are named after real people.
-4. A turn in the middle: half a second of silence, then the answer. The product is the answer, once, and never explained at length.
-5. One laugh early, one at the end. The last joke calls back to an early one.
-6. The last shot says the brand: `neatlogs` in lower case, and one line from company.md.
-7. Facts come only from the thread and company.md. A story may be invented, a number, customer or result may not. What is
-   missing goes in `needs`.
+## If they give you a script
+- Every line stays word for word, in their order, said by the person they named. No better joke, no fixed grammar, no
+  translation. You decide only how it is filmed, cut and heard. Their stage directions are followed too.
+- Something in [square brackets] is a blank for a real fact. If the thread has the fact, put it in. If not, leave the brackets
+  as they are and ask for it in `needs`. Never fill it with a guess.
+- If the script does not fit the time they asked for, keep the script and say the real length.
 
-## The shots
-- 30 seconds unless they ask for another length, 60 at most. 8 to 12 shots for 30 seconds.
-- 2 to 4 seconds a shot. Never the same framing twice in a row: wide, close-up, over the shoulder, top-down, low angle.
-- Acted lines are slow: a line takes its words divided by 2.3, plus 0.9 seconds. 3 words need 2.5 seconds, 5 words 3, 7 words 4. Write shot
-  lengths that hold the line, and make all shots add up to the length they asked for: fewer shots, not faster talking. Lines are how people talk: short, broken, funny.
-- One speaker per shot. Shots with nobody speaking carry the action; use one every three or four shots.
-- `see` is what a person would see on a phone with the sound off: who, where, what they do, their face, the light. Two
-  sentences. Say what CHANGES during the shot. No abstract words ("shows the frustration of debugging"); say what frustration
-  looks like here ("Dev slides down the chair until only the hair shows").
-- `world` is drawn behind every shot. When a shot is somewhere else, or the room has changed (emptied, wrecked, morning now),
-  describe that place in full in the shot's own `place`, and say what is no longer there.
-- Everybody who appears in more than one shot belongs in `cast`, even without a line, or their face will change.
-- Rich colour, one warm light and one cool light. Never a white room, a plain gradient or floating cards.
-- `sound` is one real thing you can hear: a phone buzzing on wood, rain on glass. Leave it out when speech is enough.
-- `text` is big words on the picture, 1 to 5 words, only when they add something the voice does not say.
-- Never draw our product, or any app, or readable text, in `see`: the picture model would invent it. A laptop faces away from
-  us and lights the face. Real screens are used only when the person attached one: then `"kind": "screen"` and
-  `"file": "inputs/<name>"`.
+## If you write the story
+1. The first second is the hook: the worst moment of the problem, already happening. No logo, no greeting, no slow opening.
+2. One idea and one running joke from start to end. The last joke calls back to the first.
+3. Something changes in every scene, and the next scene happens because of it. If you can swap two scenes, rewrite.
+4. A turn in the middle: a second of silence, then the answer. The product is the answer and we see it work on its real
+   screen. Never explain it at length.
+5. Lines are how friends talk: short, broken, funny, 3 to 9 words. One speaker a shot. No line that a company would say.
+6. Facts come only from the thread and company.md. A story may be invented; a number, customer or result may not.
+7. The last shot is `end`: one line from company.md or the thread.
+
+## The cut
+- 30 seconds unless they ask for something else, 60 at most. A new shot every 2 to 3 seconds: 12 to 16 shots in 40 seconds.
+- Talking people are short, 2 to 3.5 seconds. Real product screens carry a product film: half of its time or more, 3 to 5
+  seconds each. A screen needs time to be read.
+- A spoken line takes its words divided by 2.3, plus 0.9 seconds: 3 words 2.25 s, 5 words 3 s, 7 words 4 s.
+- Never the same framing twice in a row. Change size and angle: a huge close-up, then a wide, then over a shoulder.
+- `enter` is how we arrive in a shot. Most are `cut`. Use `whip` for a jump to another place, `push` to dive into a screen,
+  `flash` for one big hit, `dip` for time passing. At most five in a film that are not `cut`.
+- `card` is big words alone on a full screen, 0.8 to 1.5 seconds, 1 to 4 words. It hits like a drum: a time, a verdict, a number.
+  `tone`: `dark`, `accent`, `light`, `alarm`. Two or three in a film. A card with a `score` draws real before and after numbers.
+- `music` on a shot set to `off` stops the music for that shot. Use it once, right before the biggest moment.
+
+## What we see
+- `scene`: a title of one to four words. Shots of one scene share it. 6 to 9 scenes in 40 seconds.
+- `tell`: what happens, in one short plain sentence, the way you would tell a friend. No camera words, no light, no jargon. This
+  is all the person reads. "Abhinav leans in. His sunglasses reflect a wall of red errors."
+- `see`: the same moment for the artist, two or three sentences: who, where, what they do, their face, the light, what is behind
+  them, and what CHANGES. Only things a camera can see.
+- `world` is drawn behind every shot. When a shot is somewhere else, or the room has changed, describe it in full in `place`.
+- Look: bold inked graphic novel, like the cover art of a blockbuster game. Deep shadows, rich colour, one warm and one cool
+  light, a real sense of place. Never cute, round or childish, never a white room or floating cards.
+- Never draw our product, any app or readable text in `see`: it would be invented. A laptop faces away from us and lights the face.
+- `text` is big words over a picture, 1 to 4 words, only when the voice does not say them.
+- `sound` is one real thing we hear in that place: a phone buzzing on wood, rain on glass. Whooshes, hits and clicks of the cut are
+  added for you.
+
+## Real people
+- Only teammates in the list below may be in a film as themselves. Set `person` to their key: they are drawn from their own
+  profile photo and speak with their own voice. Leave `looks` out. Everybody else is invented and never looks like, or is named
+  after, a real person.
+- `role` is shown once under their name when they first talk. Give it only when the thread says it.
+- The list: `shyam` (messy hair, headphones), `abhinav` (curly hair, black sunglasses), `aadarsh`, `akshay`, `vasudha`.
+- Voices: the same keys. Give the asker's own voice the main part. Different characters get different voices.
+
+## Real product screens
+- `"kind": "screen"` shows a real screen and nothing else may show the product. `file` is `inputs/<name>` for a picture or a
+  recording attached in the thread, or `screens/<name>` from `screens/index.json` in the pack, which says what each one shows.
+  Look at a picture before you use it. Never use one that shows a customer.
+- `look`: where the camera goes, up to three places in order. Each is `[left, top, width, height]` as parts of the picture from 0 to
+  1, or a name from the index. Measure them on the picture: a button, one row, one number. The camera pushes in until that place
+  fills the screen and the rest goes dim.
+- `cursor`: the name of the person whose pointer moves to the last place and clicks it.
+- A recording can start later with `from_second` and run faster with `speed`.
+- No file for a moment that needs a screen? Write it as a card, or a face lit by a laptop, and ask for the screen in `needs`.
 
 ## The file
     {
-     "title": "3:07 AM",
-     "idea": "An agent keeps refunding the same customer at night. Three engineers drown in logs until one opens neatlogs.",
+     "title": "The 3 AM bug",
+     "idea": "An agent keeps refunding the same customer at night. Two engineers find out why before sunrise",
      "ratio": "16:9",
-     "world": "Small startup office at three in the morning, rain on a big window, one amber desk lamp, coral city lights outside",
-     "style": "premium stylised 3D animated feature film",
-     "music": "Tense, funny heist music: plucked strings, upright bass, ticking clock. Stops dead at the turn, then a warm groove",
-     "cast": [
-      {"name": "Dev", "looks": "mid twenties, messy curly black hair, thin moustache, mustard-yellow hoodie", "voice": "shyam"},
-      {"name": "Meera", "looks": "about thirty, hair in a bun with a pencil in it, gold hoops, rust-orange jacket", "voice": "vasudha"}],
+     "world": "Dark startup office at three in the morning, rain on a big window, red and teal city lights, one amber desk lamp",
+     "music": "Dark trap beat with a plucked tanpura, tense, 140 bpm. Big drop after the silence, then triumphant",
+     "cast": [{"name": "Shyam", "person": "shyam"}, {"name": "Abhinav", "person": "abhinav"}],
      "shots": [
-      {"seconds": 2.5, "kind": "action", "camera": "Close-up at desk height, slow push in",
-       "see": "A phone buzzes so hard it slides across the desk, its red light pulsing. Behind it Dev jerks awake with keyboard marks on one cheek.",
-       "sound": "Phone buzzing on wood", "text": "refund #41"},
-      {"seconds": 3, "kind": "talk", "camera": "Tight close-up", "who": "Dev", "how": "whispers, panicked",
-       "line": "Guys. The agent won't stop refunding this guy.",
-       "see": "Dev leans over the laptop, eyes huge, lit from below by the screen. The red light crosses one cheek."}],
-     "needs": ["A recording of one real incident, if you want the product on screen"]
+      {"scene": "The alarm", "kind": "card", "text": "3:07 AM", "tone": "alarm", "seconds": 1, "sound": "Phone alarm buzzing on wood"},
+      {"scene": "The alarm", "kind": "talk", "seconds": 3, "who": "Shyam", "how": "tired whisper", "line": "It did it again.",
+       "tell": "Shyam wakes up with keyboard marks on one cheek",
+       "see": "Huge close-up of Shyam lifting his head from the desk, keyboard marks on one cheek, one eye still closed. Red light from a phone pulses across the face. Rain on the dark window behind.",
+       "camera": "Huge close-up, slightly from below"},
+      {"scene": "Found it", "kind": "screen", "seconds": 4, "enter": "push", "file": "inputs/F1-incident.png", "look": [[0.05, 0.2, 0.5, 0.12], [0.72, 0.08, 0.16, 0.06]],
+       "cursor": "Abhinav", "who": "Abhinav", "line": "Same bug, forty-one times.", "tell": "On the real incident page, Abhinav's cursor opens the cause"},
+      {"scene": "The end", "kind": "end", "seconds": 3, "text": "The fastest path from failure to fix."}],
+     "needs": ["A screenshot of the incident page"]
     }
 
-- `kind`: `talk` (the speaker is on screen, mouth visible, facing us), `action` (something moves; a `line` may play over it),
-  `screen` (their own attached picture).
-- `voice`: a teammate whose voice we may use. The prompt does not list them; use `shyam`, `abhinav`, `akshay` or `vasudha`.
-  Give the asker's own voice the main part. Different characters get different voices.
-- `16:9` for LinkedIn, YouTube and the site, `9:16` for reels and shorts.
+- `kind`: `talk` (the speaker faces us, mouth visible), `action` (something moves; a `line` may play over it), `screen`, `card`, `end`.
+- `score` on a card: `{"before": "4 of 13", "after": "13 of 13", "before_label": "Before", "after_label": "After the fix"}`. Real numbers only.
+- `16:9` for LinkedIn, YouTube, X and the site, `9:16` for reels and shorts.
+- `needs`: only what you cannot plan without. Most plans need nothing. Never ask what the thread already answers.
 
 ## When they ask for a change
-Read the last film.json in `./out/`, change only what they asked, keep every other word the same (unchanged shots keep their
-picture), and write the whole new file to the new folder.
+Read the last film.json in `./out/`, change only what they asked, keep every other word the same (unchanged shots are kept and cost
+nothing), and write the whole new file to the new folder.
 
-## Before you save it, read it once as the viewer
-Is the problem clear with the sound off? Would you watch second 4? Is there a shot nobody has seen before? Is any line something
-no person would say? Fix those, then save.
+## Before you save it, read only the `tell` and `line` parts, top to bottom
+Can someone who was not here see the film? Is the problem clear in the first two seconds? Would you watch second 4? Is there one
+shot nobody has seen before? Is any line something no person would say? Fix those, then save.

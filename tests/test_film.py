@@ -12,15 +12,15 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 os.environ["NEATCONTENT_SKILL"] = "/nonexistent"
 
-from neatcontent import app, feedback, film, filmkit, jobs  # noqa: E402
+from neatcontent import app, edit, feedback, film, filmkit, jobs, people  # noqa: E402
 from tests.test_bot import EVENT, FakeSlack  # noqa: E402
 from tests.test_feedback import buttons, click  # noqa: E402
 
 PLAN = {"title": "Be Nicer", "idea": "One line breaks everything.", "ratio": "16:9", "world": "An office at sunset", "music": "Bossa nova",
         "cast": [{"name": "Kabir", "looks": "round glasses", "voice": "shyam"}, {"name": "Tara", "looks": "black bob", "voice": "ajay"}],
-        "shots": [{"seconds": 2.5, "kind": "action", "see": "Kabir presses a key.", "sound": "a click", "text": "Friday, 6 PM", "camera": "Top-down"},
-                  {"seconds": 1, "kind": "talk", "who": "Kabir", "line": "I only changed one single little line and now look at it", "see": "Kabir stares.", "how": "small"},
-                  {"seconds": 3, "kind": "screen", "file": "../../secret.png", "see": "The screen glows."}],
+        "shots": [{"seconds": 2.5, "kind": "action", "scene": "The key", "tell": "Kabir presses a key", "see": "A finger, huge, lands on one key.", "sound": "a click", "text": "Friday, 6 PM", "camera": "Top-down"},
+                  {"seconds": 1, "kind": "talk", "scene": "The key", "tell": "Kabir stares at it", "who": "Kabir", "line": "I only changed one single little line and now look at it", "see": "Kabir stares.", "how": "small"},
+                  {"seconds": 3, "kind": "screen", "file": "../../secret.png", "tell": "The screen glows", "see": "The screen glows."}],
         "needs": ["The real number"]}
 VOICES = {"shyam": {"voice_id": "v1", "agreement": "yes"}, "ajay": {"voice_id": "v2"}}
 
@@ -47,6 +47,8 @@ class FilmTests(unittest.TestCase):
         env.start()
         self.addCleanup(env.stop)
         (self.home / "voices.json").write_text(json.dumps(VOICES))
+        (self.home / "people").mkdir()
+        (self.home / "people" / "people.json").write_text(json.dumps({"shyam": {"name": "Shyam", "slack": "U1", "looks": "headphones"}}))
         self.slack, self.whispers = FakeSlack(), []
         self.slack.chat_postEphemeral = lambda **kw: self.whispers.append(kw["text"])
         self.bot = app.Bot(self.slack, self.home, planner())
@@ -58,7 +60,7 @@ class FilmTests(unittest.TestCase):
     def plan(self, **more):
         path = self.home / "film.json"
         path.write_text(json.dumps({**PLAN, **more}))
-        return film.read(path, film.voices(self.home), self.home)
+        return film.read(path, film.voices(self.home), self.home, people.known(self.home))
 
     def test_times_add_up_and_a_long_line_gets_the_time_it_needs(self):
         shots = self.plan()["shots"]
@@ -80,19 +82,56 @@ class FilmTests(unittest.TestCase):
         self.assertLessEqual(self.plan(shots=[PLAN["shots"][0]] * 200)["seconds"], film.MAX_SECONDS + 3)
         self.assertTrue(self.plan(shots=[{**PLAN["shots"][0], "seconds": float("nan")}] * 3))
 
-    def test_the_card_shows_when_what_we_see_and_what_we_hear(self):
+    def test_the_card_reads_like_a_story_scene_by_scene(self):
         self.assertTrue(self.ask().ok)
         card = [kw for kind, kw in self.slack.calls if kind == "post"][-1]
         text = "\n".join(b["text"]["text"] for b in card["blocks"] if b.get("text"))
-        for part in ("*0\u20132.5 s*", "Kabir presses a key", "I only changed one", "Friday, 6 PM", "a click", "Shyam's voice", "The real number"):
+        for part in ("*1. The key*", "Kabir presses a key.", "*Kabir:* \u201cI only changed one", "*Friday, 6 PM*", "The real number"):
             self.assertIn(part, text)
-        self.assertEqual(buttons(self.slack), ["Make the film", "Change something"])
-        self.assertLessEqual(len(card["blocks"]), 50)
+        for noise in ("A finger, huge", "Top-down", "round glasses", "An office at sunset", "a click", ":clapper:"):  # for the artist, not the reader
+            self.assertNotIn(noise, text)
+        self.assertEqual(text.count("The key"), 1)  # two shots, one scene
+        self.assertEqual(buttons(self.slack), ["Make it", "Change"])
+        self.assertEqual(self.bot.films.qsize(), 0)  # nothing is made for a plan
         cmd = self.bot.runner.seen[0]
         self.assertEqual(cmd[cmd.index("--model") + 1], jobs.FILM_MODEL)
 
+    def test_a_script_is_kept_word_for_word_or_we_say_so(self):
+        self.ask('<@UBOT> make a film. Kabir: "I only changed one single little line and now look at it" Tara: "Never on a Friday, man."')
+        text = json.dumps([kw for kind, kw in self.slack.calls if kind == "post"][-1]["blocks"], ensure_ascii=False)
+        self.assertIn("left out \u201cNever on a Friday, man.\u201d", text)
+        self.assertNotIn("left out \u201cI only", text)
+
+    def test_a_blank_for_a_real_fact_stops_the_film(self):
+        self.bot = app.Bot(self.slack, self.home, planner({**PLAN, "shots": [{**PLAN["shots"][1], "line": "Found it. [real cause]."}] * 2}))
+        self.ask()
+        film.on_press(self.bot, click(self.slack, film.MAKE))
+        self.assertIn("[real cause]", self.whispers[-1])
+        self.assertEqual(self.bot.films.qsize(), 0)
+
+    def test_only_listed_teammates_are_drawn_after_a_photo(self):
+        plan = self.plan(cast=[{"name": "Shyam", "person": "shyam", "looks": "a clown"}, {"name": "Boss", "person": "ceo", "looks": "tall"}])
+        self.assertEqual([(c["person"], c["looks"], c["voice"]) for c in plan["cast"]], [("shyam", "headphones", "shyam"), ("", "tall", "")])
+
+    def test_a_real_screen_and_where_the_camera_goes(self):
+        (self.home / "inputs").mkdir()
+        (self.home / "inputs" / "a.png").write_bytes(b"x")
+        shot = {"kind": "screen", "seconds": 3, "tell": "The page", "file": "inputs/a.png", "cursor": "kabir",
+                "look": [[0.1, 0.1, 0.2, 0.1], [2, 0, 1, 1], "no such place", [0.9, 0.9, 0.5, 0.05]]}
+        got = self.plan(shots=[shot] * 2)["shots"][0]
+        self.assertEqual((got["kind"], got["cursor"], got["look"][0]), ("screen", "Kabir", [0.1, 0.1, 0.2, 0.1]))
+        self.assertEqual(len(got["look"]), 2)
+        self.assertLessEqual(got["look"][1][0] + got["look"][1][2], 1)
+        for bad in ("../a.png", "inputs/../voices.json", "/etc/passwd", "screens/../film.md"):
+            self.assertEqual(self.plan(shots=[{**shot, "file": bad}] * 2)["shots"][0]["kind"], "action")
+
+    def test_a_score_is_only_two_real_counts(self):
+        card = lambda s: {"kind": "card", "seconds": 2, "text": "Proven", "score": s}
+        self.assertEqual(self.plan(shots=[card({"before": "4 of 13", "after": "13/13"})] * 2)["shots"][0]["score"]["after"], "13/13")
+        self.assertIsNone(self.plan(shots=[card({"before": "bad", "after": "100%"})] * 2)["shots"][0]["score"])
+
     def test_the_longest_plan_still_fits_in_one_slack_message(self):
-        plan = self.plan(shots=[{**PLAN["shots"][0], "seconds": 1.2, "see": "x" * 600}] * 40)
+        plan = self.plan(shots=[{**PLAN["shots"][0], "seconds": 1.2, "scene": "", "tell": "x" * 600}] * 40)
         _, blocks = film.plan_card(plan, "U1|film:1")
         self.assertLessEqual(len(blocks), 50)
         self.assertEqual(blocks[-1]["type"], "actions")
@@ -100,18 +139,18 @@ class FilmTests(unittest.TestCase):
 
     def test_big_words_get_room_above_the_heads(self):
         plan = self.plan()
-        self.assertIn("top quarter", filmkit.shot_prompt(plan, plan["shots"][0]))
-        self.assertNotIn("top quarter", filmkit.shot_prompt(plan, plan["shots"][1]))
+        self.assertIn("top third", filmkit.shot_prompt(plan, plan["shots"][0]))
+        self.assertNotIn("top third", filmkit.shot_prompt(plan, plan["shots"][1]))
 
     def test_nothing_is_made_until_the_owner_presses_once(self):
         self.ask()
-        self.assertEqual([j.kind for j in list(self.bot.films.queue)], ["draw"])
+        self.assertEqual(self.bot.films.qsize(), 0)
         press = click(self.slack, film.MAKE)
         film.on_press(self.bot, {**press, "user": {"id": "U2"}})
-        self.assertEqual(self.bot.films.qsize(), 1)
+        self.assertEqual(self.bot.films.qsize(), 0)
         film.on_press(self.bot, press)
         film.on_press(self.bot, press)
-        self.assertEqual([j.kind for j in list(self.bot.films.queue)], ["draw", "film"])
+        self.assertEqual([j.kind for j in list(self.bot.films.queue)], ["film"])
         self.assertIn("Already on it.", self.whispers)
 
     def updates(self):
@@ -119,13 +158,13 @@ class FilmTests(unittest.TestCase):
 
     def test_only_the_newest_question_keeps_its_buttons(self):
         self.ask()
-        job = self.bot.films.get()
+        job = jobs.Job(channel="C1", thread="100.1", user="U1", text="")
         folder = film.folder_of(self.home, job)
         before = len(self.updates())
         film.post(self.bot, job.channel, job.thread, folder, film.newest(folder), "Make it?", [film.buttons("U1|film:1")])
         changed = self.updates()[before:]
         self.assertEqual(len(changed), 1)  # the plan stays readable, without buttons
-        self.assertGreater(len(changed[0]["blocks"]), 3)
+        self.assertGreater(len(changed[0]["blocks"]), 2)
         self.assertNotIn("actions", [b["type"] for b in changed[0]["blocks"]])
         film.post(self.bot, job.channel, job.thread, folder, film.newest(folder), "Again?", [film.buttons("U1|film:1")])
         self.assertEqual(len(self.updates()) - before, 2)  # a message without buttons is left alone
@@ -135,10 +174,9 @@ class FilmTests(unittest.TestCase):
     def test_a_crash_offers_the_button_it_talks_about(self):
         self.ask()
         film.on_press(self.bot, click(self.slack, film.MAKE))
-        self.bot.films.get()
         with mock.patch.object(filmkit, "make", side_effect=ValueError("boom")), mock.patch.object(film.log, "exception"):
             film.work(self.bot, self.bot.films.get())
-        self.assertIn("Make the film", buttons(self.slack))
+        self.assertIn("Make it", buttons(self.slack))
 
     def test_an_old_plan_cannot_be_made_after_a_change(self):
         self.ask()
@@ -151,7 +189,6 @@ class FilmTests(unittest.TestCase):
     def test_a_finished_film_is_posted_with_the_feedback_buttons(self):
         self.ask()
         film.on_press(self.bot, click(self.slack, film.MAKE))
-        self.bot.films.get()  # the drawing
         out = self.home / "f.mp4"
         out.write_bytes(b"film")
         with mock.patch.object(filmkit, "make", return_value=(out, [2])):
@@ -166,7 +203,6 @@ class FilmTests(unittest.TestCase):
     def test_a_failure_says_so_and_can_be_pressed_again(self):
         self.ask()
         film.on_press(self.bot, click(self.slack, film.MAKE))
-        self.bot.films.get()
         with mock.patch.object(filmkit, "make", side_effect=filmkit.Trouble("The voices didn't answer.")):
             film.work(self.bot, self.bot.films.get())
         film.on_press(self.bot, click(self.slack, film.MAKE))
@@ -177,20 +213,55 @@ class FilmTests(unittest.TestCase):
         film.on_press(self.bot, click(self.slack, film.MAKE))
         again = app.Bot(self.slack, self.home, planner())
         again.resume()
-        self.assertEqual((again.queue.qsize(), again.films.qsize()), (0, 2))
+        self.assertEqual((again.queue.qsize(), again.films.qsize()), (0, 1))
 
     def test_the_voice_decides_how_long_a_talking_shot_is(self):
         plan = self.plan()
-        words = [("I", 0, 0.2), ("changed", 0.3, 0.9), ("one", 1.6, 1.9), ("line", 2.0, 3.0)]
+        words = [("I", 0, 0.2), ("changed", 0.3, 0.9), ("one", 1.6, 1.9), ("line", 2.0, 3.8)]
         parts = {1: {"still": "a", "clip": None}, 2: {"still": "b", "clip": "c.mp4", "voice": "v.wav", "words": words}, 3: {"still": "d", "clip": None}}
         shots = filmkit.timeline(plan, parts)
         self.assertEqual(shots[0]["dur"], 2.5)
-        self.assertAlmostEqual(shots[1]["dur"], 3.29, places=1)
-        self.assertAlmostEqual(shots[1]["cut"], 1.6, places=1)  # goes closer on a word, not between them
+        self.assertAlmostEqual(shots[1]["dur"], 4.08, places=1)
+        self.assertAlmostEqual(shots[1]["cut"], 2.0, places=1)  # goes closer on a word, not between them
         self.assertAlmostEqual(shots[2]["at"], shots[0]["dur"] + shots[1]["dur"])
-        text = filmkit.captions(shots, 1920, 1080, 10)
-        self.assertIn("changed", text)
-        self.assertNotIn("{\\evil", filmkit.clean("{\\evil"))
+
+
+    def shots(self):
+        """A film with every kind of shot, ready to be cut."""
+        from PIL import Image
+        inputs = self.home / "inputs"
+        inputs.mkdir(exist_ok=True)
+        Image.new("RGB", (1600, 1000), "white").save(inputs / "a.png")
+        Image.new("RGB", (640, 360), "navy").save(self.home / "s.png")
+        plan = self.plan(cast=[{"name": "Shyam", "person": "shyam", "role": "Engineer"}], shots=[
+            {"kind": "card", "seconds": 1, "text": "3:07 AM", "tone": "alarm"},
+            {"kind": "action", "seconds": 2, "tell": "Rain", "text": "<b>", "enter": "whip"},
+            {"kind": "screen", "seconds": 4, "tell": "The page", "file": "inputs/a.png", "look": [[0.1, 0.2, 0.2, 0.05]], "cursor": "Shyam", "enter": "push", "who": "Shyam", "line": "Same bug again."},
+            {"kind": "card", "seconds": 2.5, "score": {"before": "4 of 13", "after": "13 of 13"}, "music": "off"},
+            {"kind": "end", "seconds": 3, "text": "It's live."}])
+        still = {"still": self.home / "s.png"}
+        words = [("Same", 0, 0.3), ("bug", 0.35, 0.6), ("again.", 0.65, 1.1)]
+        parts = {2: still, 3: {"still": inputs / "a.png", "size": edit.size(inputs / "a.png"), "voice": "v.wav", "words": words}}
+        return plan, filmkit.timeline(plan, parts)
+
+    def test_the_cut_holds_every_shot_and_no_plan_text_becomes_code(self):
+        plan, shots = self.shots()
+        page, cues = edit.compose(plan, shots, self.home / "edit")
+        html = (page / "index.html").read_text()
+        for part in ("Same bug again.", "&lt;b&gt;", "neatlogs.com", 'id="c2"', 'data-composition-id="main"'):
+            self.assertIn(part, html)
+        self.assertNotIn("<b></", html.replace("<b style", ""))
+        self.assertEqual({c for c, _ in cues}, {"hit", "whoosh", "click", "tick", "win"})
+        self.assertTrue(all(0 <= at < sum(s["dur"] for s in shots) for _, at in cues))
+        click_at = next(at for c, at in cues if c == "click")
+        self.assertTrue(shots[2]["at"] < click_at < shots[2]["at"] + shots[2]["dur"])
+
+    def test_words_break_into_lines_that_fit(self):
+        from PIL import ImageFont
+        rows, size = edit.fit("The fastest path from failure to fix", 1600, 330, 90, 2)
+        font = ImageFont.truetype(str(edit.FONT), size)
+        self.assertEqual(" ".join(rows), "The fastest path from failure to fix")
+        self.assertTrue(all(font.getlength(r) <= 1650 for r in rows))
 
 
 if __name__ == "__main__":

@@ -20,6 +20,14 @@ ARG CLAUDE_CODE_VERSION=2.1.358
 RUN npm install -g --prefix /usr/local @anthropic-ai/claude-code@${CLAUDE_CODE_VERSION} \
  && /usr/local/bin/claude --version
 
+# The film editor: HyperFrames draws a page frame by frame, GSAP moves things in it. Fixed versions, no network at run time.
+ARG HYPERFRAMES_VERSION=0.10.31
+ARG GSAP_VERSION=3.15.1
+RUN mkdir -p /opt/editor && cd /opt/editor && npm init -y > /dev/null \
+ && npm install --no-audit --no-fund --ignore-scripts hyperframes@${HYPERFRAMES_VERSION} gsap@${GSAP_VERSION} \
+ && test -f node_modules/gsap/dist/gsap.min.js && node node_modules/hyperframes/bin/hyperframes.mjs --version \
+ && chmod -R a+rX,go-w /opt/editor
+
 # The listener's own Python, built on the system one (the image's default python3 lives in the home folder).
 COPY requirements.txt /opt/neatcontent/requirements.txt
 RUN /usr/bin/python3 -m venv /opt/neatcontent/venv \

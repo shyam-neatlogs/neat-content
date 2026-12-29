@@ -52,7 +52,7 @@ Contents: 1 Start here · 2 Status · 3 What to do next · 4 What you can do fro
 | Blind test | Sheet ready | **Ajay's picks not collected, so there is no result yet** |
 | Server (Agent 37) | Running the bot | Claude signed in, checks passed, connected over Socket Mode |
 | Teach it my voice (from the person's own posts) | On the server since 29 Dec, not yet tried in Slack | Shyam's folder made from 19 real posts, $0.035 |
-| Films: plan, storyboard, film | Working in real Slack since 29 Dec: plan 35 s, storyboard 70 s, a 15 s film 2 min | One 36 s film made through the same code on Shyam's Mac: plan 53 s and $0.27, film 4 min 28 s |
+| Films: plan, film | Working in real Slack since 29 Dec: plan 35 s, storyboard 70 s, a 15 s film 2 min | One 36 s film made through the same code on Shyam's Mac: plan 53 s and $0.27, film 4 min 28 s |
 | Interview, analytics, improver, recommender, PR demo plugin | **Not built** | Later phases in the spec |
 
 Tests: 192 pass on a Mac (29 Dec, evening). On the server 169 pass and 1 file is skipped (`test_deploy`, which needs the repo).
@@ -265,11 +265,13 @@ pastes posts (or attaches LinkedIn's `Shares.csv`), and gets a voice folder. `pe
 read before that person presses. "forget my voice" deletes it. Check: `test_learn`.
 Left: reading a link needs `FIRECRAWL_API_KEY`, which nobody has made yet. Without it people paste.
 
-**`film.py`, `filmkit.py`: films.** The writer saves `out/<n>/film.json` (rules in `pack/film.md`). Slack shows the plan
-second by second: what we see, who says what, the words on screen, the sound. Then it draws one picture per shot. The person
-types a change or presses Make the film. Films run in their own queue, so drafts do not wait. Pictures, voices and shots are
-kept by content, so a change pays only for what changed. Check: `test_film`.
-Needs `ELEVENLABS_API_KEY` and `NEATCONTENT_HOME/voices.json` (the team's voices, each with that person's agreement; never in git).
+**`film.py`, `filmkit.py`, `edit.py`, `people.py`: films.** The writer saves `out/<n>/film.json` (rules in `pack/film.md`). Slack
+shows it scene by scene in plain words with two buttons, Make it and Change. Nothing is made or paid for before Make it. `filmkit.py`
+then makes the avatars, pictures, voices, clips and sounds; `edit.py` cuts them with HyperFrames (one web page with a timeline, drawn
+frame by frame by Chromium) and mixes the sound with ffmpeg. All parts are kept by content, so a change pays only for what changed.
+Teammates who may appear are listed in `<home>/people/people.json` (name, Slack ID, looks); their avatar is drawn once from their Slack
+photo. Real product screens come from the thread or `pack/screens/`; the product is never drawn by a model. A finished film is measured
+(length, black picture, every line heard) before it is posted. Check: `test_film`.
 
 **`live.py`, `hear.py`: live progress.** `live.py` is the one message a film job keeps redrawing: a clock, every shot, and a short log
 of what each model is doing. `hear.py` listens to a writing run and notes what it reads and each shot of a film plan as it is

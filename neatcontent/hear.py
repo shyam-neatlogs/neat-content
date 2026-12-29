@@ -38,13 +38,15 @@ def field(partial: str, name: str) -> str:
 
 
 def shots(plan: str) -> list[str]:
-    """What we see in each shot that is complete so far."""
+    """What happens in each shot that is complete so far."""
     out, at = [], 0
-    while (at := plan.find('"see"', at)) >= 0:
+    while (at := plan.find('"tell"', at)) >= 0:
         rest = plan[at:]
         close = rest.find(":")
+        if close < 0:
+            break  # its text has not arrived yet
         try:
-            text, _ = json.JSONDecoder().raw_decode(rest[close + 1:].lstrip()) if close > 0 else ("", 0)
+            text, _ = json.JSONDecoder().raw_decode(rest[close + 1:].lstrip())
         except ValueError:
             break  # still being written
         if isinstance(text, str):

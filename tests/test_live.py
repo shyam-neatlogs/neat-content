@@ -127,7 +127,7 @@ class Hear(unittest.TestCase):
 
     def test_a_film_plan_shows_shot_by_shot_while_it_is_written(self):
         ear = hear.Ear(self.path, film=True)
-        plan = json.dumps({"title": "T", "shots": [{"see": 'Kabir says "hi" \u2013 twice.'}, {"see": "Tara sips."}]}, indent=1)
+        plan = json.dumps({"title": "T", "shots": [{"tell": 'Kabir says "hi" \u2013 twice.'}, {"tell": "Tara sips."}]}, indent=1)
         steps = list(delta("Write", {"file_path": "/x/out/1/film.json", "content": plan}))
         for e in steps[:len(steps) * 3 // 4]:
             ear.hear(e)

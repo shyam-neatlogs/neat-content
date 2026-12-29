@@ -1,4 +1,4 @@
-"""Makes the media for a film plan: pictures, voices, moving shots, music, and the joined film.
+"""Makes the parts of a film plan: avatars, pictures, voices, moving shots, music and sounds. edit.py cuts them together.
 
 Everything is kept in the film's folder under a name made from what it is, so nothing is made or paid
 for twice, and a restart carries on. A started job is written down before we wait for it.
@@ -12,24 +12,20 @@ import logging
 import os
 import re
 import subprocess
-import tempfile
-import threading
 import time
 import urllib.error
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from . import jobs
+from . import edit, jobs
 from .live import DONE, FAILED, NOW, Watch
 
 log = logging.getLogger("neatcontent.filmkit")
 
 API = "https://api.elevenlabs.io/v1/"
 PICTURE, TALK, MOVE, SPEECH = "gemini-3-pro-image", "creatify-aurora-2", "veo-3.1-generate-001", "eleven_v3"
-FONTS = Path(__file__).resolve().parent / "fonts"
 BUSY = ("pending", "processing", "queued", "running", "in_progress", "created", "generating")
-MAX_FILM = 48 * 1024 * 1024  # Slack and the bot both stop at 50 MB
 SAY = {"neatlogs": "Neet-logs"}  # how the voice has to read it; the screen keeps the real spelling
 
 
@@ -124,47 +120,67 @@ PLAIN = ("Every surface is blank: no writing, letters, numbers, captions, logos,
          "phones and clothes are one plain unmarked colour. Any laptop or phone screen faces away from us or only glows.")
 
 
-def cast_prompt(plan: dict) -> str:
-    people = " ".join(f"{i}) {c['name'].upper()}: {c['looks']}." for i, c in enumerate(plan["cast"], 1))
-    return (f"Character sheet for a {plan['style']}. {len(plan['cast'])} fictional people standing side by side, full body, relaxed natural "
-            f"poses, on a plain dark studio floor, big expressive eyes, real fabric and hair detail, appealing. From left to right: {people} "
+AVATAR = ("Character design sheet in a bold inked graphic novel style, like the cover art of a blockbuster game: confident black ink lines, "
+          "painted colour, hard film light. One person, the one in the photo, drawn as this comic hero: keep what makes them recognisable (face "
+          "shape, hair, skin tone, beard or none, glasses) and never make it a photograph. Left half: a big front view of the face, relaxed, one "
+          "raised eyebrow. Right half: the same person standing, full body. Plain dark background.")
+
+
+def avatar(key: str, looks: str, faces) -> Path:
+    """A teammate as a drawn character, made once from their profile photo and used in every film."""
+    photo = faces.photo(key)
+    prompt = f"{AVATAR} {looks}. {PLAIN}"
+    out = faces.folder / f"{key}-{name(prompt, hashlib.sha256(photo.read_bytes()).hexdigest())}.png"
+    return fetch("flows/image", {"model_id": PICTURE, "prompt": prompt, "aspect_ratio": "16:9", "resolution": "2K", "images": [inline(photo)]}, out)
+
+
+def cast_prompt(plan: dict, cast: list[dict]) -> str:
+    people = " ".join(f"{i}) {c['name'].upper()}: {c['looks']}." for i, c in enumerate(cast, 1))
+    return (f"Character sheet, {plan['style']}. {len(cast)} fictional people standing side by side, full body, relaxed natural "
+            f"poses, on a plain dark studio floor. From left to right: {people} "
             f"Warm lamp from the left, cool light from the right, rich saturated colour, cinematic contrast. {PLAIN}")
 
 
-def shot_prompt(plan: dict, shot: dict) -> str:
+def in_shot(plan: dict, shot: dict) -> list[dict]:
     text = f"{shot['see']} {shot['camera']}"
-    seen = [c for c in plan["cast"] if re.search(rf"\b{re.escape(c['name'])}\b", text, re.I) or c["name"] == shot["who"] and shot["kind"] == "talk"]
+    return [c for c in plan["cast"] if re.search(rf"\b{re.escape(c['name'])}\b", text, re.I) or c["name"] == shot["who"] and shot["kind"] == "talk"]
+
+
+def shot_prompt(plan: dict, shot: dict) -> str:
+    seen = in_shot(plan, shot)
     people = " ".join(f"{c['name']} is {c['looks']}." for c in seen)
     face = f" {shot['who']} faces the camera with the whole face and mouth clearly visible, near the centre." if shot["kind"] == "talk" else ""
     if shot.get("text"):  # big words go at the top of the picture: no face may be there
-        face += " Everybody's head stays below the top quarter of the picture, which shows only plain background."
-    return (f"Film still from a {plan['style']}. {shot['camera'] or 'Medium shot'}. {shot['see']}{face} {people} Place: {shot.get('place') or plan['world']}. "
+        face += " Everybody's head stays below the top third of the picture, which shows only plain background."
+    else:
+        face += " Nothing important in the lowest fifth of the picture: subtitles go there."
+    return (f"One frame of a film, {plan['style']}. {shot['camera'] or 'Medium shot'}. {shot['see']}{face} {people} Place: {shot.get('place') or plan['world']}. "
             f"What the shot says wins over the place: something it calls gone, empty or broken is gone, empty or broken. {len(seen)} "
             f"of the reference people are in this shot, with the same faces, hair and exactly the same clothes, also in the dark; everybody "
-            f"else has a clearly different face, age and clothes. Exactly the art style of the reference picture: when that is animated, this is "
-            f"animated too and never a photograph of real people. The picture fills the frame to every edge, with no black bars. Rich saturated colour, one warm light and one cool light, volumetric "
-            f"light, shallow depth of field, cinematic composition, {plan['ratio']}. {PLAIN}")
+            f"else has a clearly different face, age and clothes. Exactly the art style of the reference pictures, never a photograph. One single "
+            f"picture that fills the frame to every edge: no panels, no speech bubbles, no split screen, no black bars. Rich saturated colour, one warm "
+            f"light and one cool light, deep shadows, cinematic composition, {plan['ratio']}. {PLAIN}")
 
 
-def cast_picture(plan: dict, folder: Path) -> Path | None:
-    if not plan["cast"]:
-        return None
-    prompt = cast_prompt(plan)
-    out = place(folder, "art", "cast-" + name(prompt), ".png")
-    return twice(lambda: fetch("flows/image", {"model_id": PICTURE, "prompt": prompt, "aspect_ratio": "16:9", "resolution": "2K"}, out))
+def characters(plan: dict, folder: Path, faces) -> dict:
+    """A reference picture for everybody in the film: {name: picture}. Invented people share one sheet."""
+    out = {c["name"]: twice(lambda c=c: avatar(c["person"], c["looks"], faces)) for c in plan["cast"] if c.get("person") and faces}
+    rest = [c for c in plan["cast"] if c["name"] not in out]
+    if rest:
+        prompt = cast_prompt(plan, rest)
+        sheet = place(folder, "art", "cast-" + name(prompt), ".png")
+        twice(lambda: fetch("flows/image", {"model_id": PICTURE, "prompt": prompt, "aspect_ratio": "16:9", "resolution": "2K"}, sheet))
+        out |= {c["name"]: sheet for c in rest}
+    return out
 
 
-def picture(plan: dict, shot: dict, folder: Path, thread: Path, cast: Path | None) -> Path:
-    if shot["kind"] == "screen":
-        real = thread / shot["file"]
-        if not jobs.ours(real, thread):  # looked at when the plan came in; look again before it leaves the machine
-            raise RuntimeError("the screen picture is gone")
-        return real
+def picture(plan: dict, shot: dict, folder: Path, refs: dict) -> Path:
     prompt = shot_prompt(plan, shot)
-    out = place(folder, "art", name(prompt, plan["ratio"], cast.name if cast else ""), ".png")
+    seen = list(dict.fromkeys(refs[c["name"]] for c in in_shot(plan, shot) if c["name"] in refs)) or list(dict.fromkeys(refs.values()))[:1]
+    out = place(folder, "art", name(prompt, plan["ratio"], [r.name for r in seen]), ".png")
     body = {"model_id": PICTURE, "prompt": prompt, "aspect_ratio": plan["ratio"], "resolution": "2K"}
-    if cast and not out.exists():
-        body["images"] = [inline(cast)]
+    if seen and not out.exists():
+        body["images"] = [inline(r) for r in seen]
     return fetch("flows/image", body, out)
 
 
@@ -199,91 +215,13 @@ def gather(work, items: list, watch: Watch, label, tool: str, workers: int = 8) 
 
 
 def short(shot: dict) -> str:
-    """A shot in one line: its time and the start of what we see."""
-    see = shot["see"] if len(shot["see"]) <= 62 else shot["see"][:62].rsplit(" ", 1)[0] + "\u2026"
-    return f"{shot['from']:g}\u2013{shot['to']:g} s  {see}"
+    """A shot in one line: its time and what happens."""
+    text = shot["tell"] or shot["see"]
+    text = text if len(text) <= 62 else text[:62].rsplit(" ", 1)[0] + "\u2026"
+    return f"{shot['from']:g}\u2013{shot['to']:g} s  {text}"
 
 
-def draw(plan: dict, folder: Path, thread: Path, watch: Watch, first: int = 0) -> list[int]:
-    """All pictures of the plan, as steps `first` and `first + 1`. Returns the numbers of shots that could not be drawn."""
-    watch.step(first)
-    watch.log(f"Characters: {', '.join(c['name'] for c in plan['cast'])} sent to the picture model ({PICTURE})" if plan["cast"] else "No characters to draw")
-    try:
-        cast = cast_picture(plan, folder)
-    except Exception as error:
-        raise Trouble("The picture model refused the characters. Change how they look and I'll try again.") from error
-    watch.log("Characters: ready, every shot copies their faces and clothes")
-    watch.step(first + 1)
-    shots = plan["shots"]
-    made = gather(lambda i: picture(plan, shots[i], folder, thread, cast), list(range(len(shots))), watch, lambda i: short(shots[i]), f"the picture model ({PICTURE})")
-    (folder / "pictures.json").write_text(json.dumps({shots[i]["n"]: str(p) for i, p in made.items() if p}))
-    return [shots[i]["n"] for i, p in made.items() if not p]
-
-
-# ---- storyboard ----------------------------------------------------------------------------------
-def wrap(draw_, text: str, font, width: int, most: int) -> list[str]:
-    lines, line = [], ""
-    for w in text.split():
-        if draw_.textlength(f"{line} {w}".strip(), font=font) <= width:
-            line = f"{line} {w}".strip()
-        else:
-            lines.append(line)
-            line = w
-    lines.append(line)
-    lines = [l for l in lines if l]
-    if len(lines) > most:
-        lines = lines[:most]
-        while lines[-1] and draw_.textlength(lines[-1] + "\u2026", font=font) > width:
-            lines[-1] = lines[-1][:-1]
-        lines[-1] += "\u2026"
-    return lines
-
-
-def storyboard(plan: dict, folder: Path, number: int) -> list[Path]:
-    """Pictures in order with their time and words, six to a sheet so each is readable on a phone."""
-    from PIL import Image, ImageDraw, ImageFont
-    pictures = json.loads((folder / "pictures.json").read_text())
-    tall = plan["ratio"] == "9:16"
-    cols, each = (3, 6) if tall else (2, 6)
-    w = 560 if tall else 900
-    h = round(w * 16 / 9) if tall else round(w * 9 / 16)
-    pad, foot = 36, 170
-    big, small = ImageFont.truetype(str(FONTS / "NeatBold.ttf"), 38), ImageFont.truetype(str(FONTS / "NeatBold.ttf"), 30)
-    out = []
-    shots = plan["shots"]
-    for start in range(0, len(shots), each):
-        part = shots[start:start + each]
-        rows = -(-len(part) // cols)
-        sheet = Image.new("RGB", (pad + cols * (w + pad), pad + rows * (h + foot + pad)), "#14181f")
-        pen = ImageDraw.Draw(sheet)
-        for i, s in enumerate(part):
-            x, y = pad + (i % cols) * (w + pad), pad + (i // cols) * (h + foot + pad)
-            path = pictures.get(str(s["n"]))
-            if path and Path(path).exists():
-                with Image.open(path) as img:
-                    img = img.convert("RGB")
-                    scale = max(w / img.width, h / img.height)
-                    img = img.resize((round(img.width * scale), round(img.height * scale)))
-                    left, top = (img.width - w) // 2, (img.height - h) // 2
-                    sheet.paste(img.crop((left, top, left + w, top + h)), (x, y))
-            else:
-                pen.rectangle((x, y, x + w, y + h), fill="#252b35")
-                pen.text((x + 24, y + 24), "Picture still to come", font=small, fill="#9aa4b2")
-            if s["text"]:
-                size = big.font_variant(size=60)
-                while pen.textlength(s["text"], font=size) > w - 60 and size.size > 24:
-                    size = size.font_variant(size=size.size - 4)
-                pen.text((x + w / 2, y + h - 50), s["text"], font=size, fill="white", anchor="mm", stroke_width=4, stroke_fill="#14181f")
-            label = f"{s['from']:g}\u2013{s['to']:g} s"
-            pen.text((x, y + h + 14), label, font=big, fill="#ffb83c")
-            said = f"{s['who']}: \u201c{s['line']}\u201d" if s["line"] else (f"Sound: {s['sound']}" if s["sound"] else "No words")
-            for k, line in enumerate(wrap(pen, said, small, w, 3)):
-                pen.text((x, y + h + 64 + k * 38), line, font=small, fill="#eef1f5" if s["line"] else "#9aa4b2")
-        path = folder / f"storyboard-{number}-{start // each + 1}.png"
-        sheet.save(path.with_suffix(".part"), "PNG")
-        path.with_suffix(".part").replace(path)
-        out.append(path)
-    return out
+DRAWN = ("talk", "action")  # everything else is a real screen or type, made by the editor
 
 
 # ---- voices, moving shots, sound -------------------------------------------------------------------
@@ -329,9 +267,7 @@ def length(path: Path) -> float:
 
 
 def moving(plan: dict, shot: dict, still: Path, voice: Path | None, folder: Path) -> Path | None:
-    """The shot as a clip, or None: a person's own screen stays the picture they gave us."""
-    if shot["kind"] == "screen":
-        return None
+    """The shot as a clip."""
     if shot["kind"] == "talk" and voice:
         out = place(folder, "clips", name("talk", still.name, voice.name), ".mp4")
         return fetch("flows/video", {"model_id": TALK, "image": inline(still), "audio": inline(voice)}, out)
@@ -353,160 +289,12 @@ def sound(text: str, seconds: float, folder: Path, music: bool = False) -> Path:
     return out
 
 
-# ---- the join ---------------------------------------------------------------------------------------
-def stamp(t: float) -> str:
-    c = round(max(t, 0) * 100)
-    return f"{c // 360000}:{c // 6000 % 60:02d}:{c // 100 % 60:02d}.{c % 100:02d}"
-
-
-def clean(text: str) -> str:
-    text = text.replace("Neet-logs", "neatlogs").replace("neet-logs", "neatlogs")
-    return re.sub(r"[{}\\]", "", text)
-
-
-def captions(shots: list[dict], w: int, h: int, total: float) -> str:
-    """The spoken words, two or three at a time, and the big words of a shot."""
-    k, ev = min(w, h) / 1080, []
-    longest = lambda group: max(group, key=lambda g: len(re.sub(r"\W", "", g[0])))
-    for s in shots:
-        groups, cur = [], []
-        for word in s.get("words", []):
-            cur.append(word)
-            if len(cur) == 3 or re.search(r"[.?!,\u2026]$", word[0]):
-                groups.append(cur)
-                cur = []
-        groups += [cur] if cur else []
-        for i, g in enumerate(groups):
-            begin = s["at"] + s["lead"] + g[0][1]
-            stop = s["at"] + s["lead"] + (groups[i + 1][0][1] if i + 1 < len(groups) else g[-1][2] + 0.3)
-            hot = longest(g)
-            text = " ".join((r"{\1c&H3CB8FF&}" if word is hot else r"{\1c&HFFFFFF&}") + clean(word[0]) for word in g)
-            ev.append(f"Dialogue: 1,{stamp(begin)},{stamp(min(stop, s['at'] + s['dur'], total))},Cap,,0,0,0,,{{\\fad(40,0)}}{text}")
-        if s["text"]:
-            ev.append(f"Dialogue: 2,{stamp(s['at'] + 0.15)},{stamp(s['at'] + s['dur'])},Big,,0,0,0,,{{\\fscx116\\fscy116\\t(0,110,\\fscx100\\fscy100)}}{clean(s['text'])}")
-    return f"""[Script Info]
-PlayResX: {w}
-PlayResY: {h}
-WrapStyle: 0
-[V4+ Styles]
-Format: Name,Fontname,Fontsize,PrimaryColour,OutlineColour,BackColour,Bold,BorderStyle,Outline,Shadow,Alignment,MarginL,MarginR,MarginV
-Style: Cap,Neat Bold,{int(92 * k)},&H00FFFFFF,&H64201408,&H96000000,0,1,{4 * k:.1f},{2 * k:.1f},2,{int(70 * k)},{int(70 * k)},{int((90 if w > h else 420) * k)}
-Style: Big,Neat Bold,{int(128 * k)},&H00FFFFFF,&H64201408,&H96000000,0,1,{5 * k:.1f},{3 * k:.1f},8,{int(70 * k)},{int(70 * k)},{int((80 if w > h else 260) * k)}
-[Events]
-Format: Layer,Start,End,Style,Name,MarginL,MarginR,MarginV,Effect,Text
-""" + "\n".join(ev) + "\n"
-
-
-def join(plan: dict, shots: list[dict], music: Path | None, folder: Path, out: Path, codec: str = "", watch: Watch = Watch()) -> Path:
-    """Shots cut hard on their first word, voices on top, music that ducks under them, loudness for the web."""
-    w, h = (1080, 1920) if plan["ratio"] == "9:16" else (1920, 1080)
-    total = sum(s["dur"] for s in shots)
-    (folder / "words.ass").write_text(captions(shots, w, h, total))
-    cmd, graph, n = ["nice", "ffmpeg", "-v", "error", "-y"], [], len(shots)
-    for i, s in enumerate(shots):
-        frames = round(s["dur"] * 24)
-        if s["clip"]:
-            cmd += ["-t", f"{s['dur'] + 0.3:.2f}", "-i", str(s["clip"])]
-            cut = s.get("cut")
-            crop = lambda z, y: f"crop=iw/{z}:ih/{z}:(iw-iw/{z})/2:(ih-ih/{z})*{y}"
-            fit = f"scale={w}:{h}:force_original_aspect_ratio=increase:flags=lanczos,crop={w}:{h},setsar=1"
-            head = f"[{i}:v]fps=24,tpad=stop_mode=clone:stop_duration=8,trim=end_frame={frames},setpts=PTS-STARTPTS"
-            if cut:  # the same clip seen closer from a word onward: a cut without a second shot
-                graph.append(f"{head},split[a{i}][b{i}];[a{i}]trim=0:{cut:.3f},setpts=PTS-STARTPTS,{fit}[c{i}];"
-                             f"[b{i}]trim=start={cut:.3f},setpts=PTS-STARTPTS,{crop(1.28, 0.3)},{fit}[d{i}];[c{i}][d{i}]concat=n=2:v=1:a=0,fps=24,"
-                             f"trim=end_frame={frames}[v{i}]")
-            else:
-                graph.append(f"{head},{fit}[v{i}]")
-        else:
-            cmd += ["-loop", "1", "-framerate", "24", "-t", f"{s['dur'] + 0.3:.2f}", "-i", str(s["still"])]
-            fit = "decrease" if s["kind"] == "screen" else "increase"
-            fill = f"pad={w * 2}:{h * 2}:(ow-iw)/2:(oh-ih)/2:color=0x14181f" if s["kind"] == "screen" else f"crop={w * 2}:{h * 2}"
-            graph.append(f"[{i}:v]scale={w * 2}:{h * 2}:force_original_aspect_ratio={fit},{fill},zoompan=z='1+0.10*on/{frames}':x='(iw-iw/zoom)/2':"
-                         f"y='(ih-ih/zoom)/2':d=1:s={w}x{h}:fps=24,trim=end_frame={frames},setpts=PTS-STARTPTS,setsar=1[v{i}]")
-    ass = str(folder / "words.ass").replace("\\", "/").replace(":", "\\:").replace("'", "")
-    graph.append("".join(f"[v{i}]" for i in range(n)) + f"concat=n={n}:v=1:a=0,format=yuv420p,ass='{ass}':fontsdir='{FONTS}'[v]")
-    j, said, bed = n, [], []
-
-    def layer(path: Path, at: float, more: str, into: list) -> None:
-        nonlocal j
-        cmd.extend(["-i", str(path)])
-        ms = round(at * 1000)
-        graph.append(f"[{j}:a]aresample=48000,aformat=channel_layouts=stereo,{more},adelay={ms}|{ms},apad,atrim=0:{total:.3f}[x{j}]")
-        into.append(f"[x{j}]")
-        j += 1
-
-    for s in shots:
-        if s.get("voice"):
-            layer(s["voice"], s["at"] + s["lead"], "loudnorm=I=-16:TP=-2:LRA=9,aresample=48000,acompressor=threshold=-18dB:ratio=3:attack=5:release=90", said)
-        if s.get("effect"):
-            keep = min(s["dur"] + 0.4, total - s["at"])
-            layer(s["effect"], s["at"], f"atrim=0:{keep:.3f},afade=t=out:st={max(keep - 0.35, 0):.3f}:d=0.35,volume={-15 if s.get('voice') else -8}dB", bed)
-    if music:
-        layer(music, 0, f"atrim=0:{total:.3f},afade=t=out:st={max(total - 1.5, 0):.3f}:d=1.5,volume=-15dB", bed)
-    mix = lambda parts, label: graph.append((f"{''.join(parts)}amix={len(parts)}:normalize=0" if parts else f"anullsrc=r=48000:cl=stereo,atrim=0:{total:.3f}") + label)
-    mix(said, ",asplit=2[vo][key]")
-    mix(bed, "[bed]")
-    graph.append("[bed][key]sidechaincompress=threshold=0.02:ratio=6:attack=40:release=280[duck];[vo][duck]amix=2:normalize=0,"
-                 "loudnorm=I=-14:TP=-1.5:LRA=11,aresample=48000[a]")
-    rate = min(9_000_000, int(MAX_FILM * 8 * 0.9 / total) - 192_000)
-    video = codec or os.environ.get("NEATCONTENT_VIDEO_CODEC", "libx264")
-    cmd += ["-filter_complex", ";".join(graph), "-map", "[v]", "-map", "[a]", "-t", f"{total:.3f}", "-c:v", video, "-b:v", str(rate), "-maxrate", str(rate),
-            "-bufsize", str(rate * 2), *(["-preset", "veryfast"] if video == "libx264" else []), "-pix_fmt", "yuv420p", "-color_range", "tv",
-            "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709", "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", str(out)]
-    encode(cmd, total, watch, n)
-    watch.part("sound", "Sound level", NOW)
-    watch.log("Sound: measuring the whole film and lifting it to the level the web expects")
-    louder(out)
-    watch.part("sound", "Sound level", DONE)
-    return out
-
-
-def encode(cmd: list[str], total: float, watch: Watch, shots: int) -> None:
-    """Run the join and say how far it is."""
-    label = f"Joining {shots} shots, voices, music and captions"
-    watch.part("join", label, NOW, "0%")
-    watch.log(f"ffmpeg: {label.lower()}, {total:.0f} s of film")
-    with tempfile.TemporaryFile("w+") as errors:
-        proc = subprocess.Popen(cmd[:-1] + ["-progress", "pipe:1", "-nostats", cmd[-1]], stdout=subprocess.PIPE, stderr=errors, text=True)
-        stop = threading.Timer(1500, proc.kill)
-        stop.start()
-        try:
-            for line in proc.stdout:
-                found = re.match(r"out_time_us=(\d+)", line)
-                if found:
-                    watch.part("join", label, NOW, f"{min(int(found[1]) / 1e4 / total, 100):.0f}%")
-            code = proc.wait()
-        finally:
-            stop.cancel()
-            proc.stdout.close()
-        if code:
-            errors.seek(0)
-            raise RuntimeError("join failed: " + errors.read()[-1500:])
-    watch.part("join", label, DONE)
-
-
-def louder(film: Path, goal: float = -14.0) -> Path:
-    """One pass cannot reach the goal when quiet and loud parts alternate: measure the result, then lift it under a limiter."""
-    heard = subprocess.run(["ffmpeg", "-hide_banner", "-nostats", "-i", str(film), "-vn", "-af", "ebur128", "-f", "null", "-"], capture_output=True, text=True).stderr
-    now = re.findall(r"I:\s+(-?[\d.]+) LUFS", heard)
-    if not now or not 0.5 < goal - float(now[-1]) < 20:
-        return film
-    part = film.with_name("louder-" + film.name)
-    done = subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", str(film), "-c:v", "copy", "-af",
-                           f"volume={goal - float(now[-1]):.2f}dB,aresample=192000,alimiter=limit=0.8:attack=3:release=80:level=false,aresample=48000",
-                           "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", str(part)], capture_output=True, text=True)
-    if done.returncode:
-        log.warning("kept the quieter sound: %s", done.stderr[-300:])
-        part.unlink(missing_ok=True)
-        return film
-    return part.replace(film)
-
-
+# ---- the whole film ----------------------------------------------------------------------
 def timeline(plan: dict, parts: dict) -> list[dict]:
     """The real length of each shot: the voice decides, the plan decides when nobody speaks."""
-    shots, at = [], 0.0
+    shots, at, punches = [], 0.0, 0
     for s in plan["shots"]:
-        p = parts[s["n"]]
+        p = parts.get(s["n"], {})
         mouth = s["kind"] == "talk" and p.get("clip")  # the lips start with the clip
         lead = 0.12 if p.get("voice") and not mouth else 0
         words_ = p.get("words") or []
@@ -514,29 +302,48 @@ def timeline(plan: dict, parts: dict) -> list[dict]:
         dur = lead + end + 0.3 if p.get("voice") else s["seconds"]
         if p.get("voice") and s["kind"] != "talk":
             dur = max(dur, s["seconds"])
-        dur = round(dur * 24) / 24
+        dur = round(dur * edit.FPS) / edit.FPS
         cut = None
-        if mouth and dur > 2.6:  # go closer on the word nearest the middle
+        if mouth and dur > 3.6 and punches < 2:  # a long line: go closer on the word nearest the middle
             cut = min((b for _, b, _ in words_[1:]), key=lambda b: abs(b - dur * 0.45), default=None)
-            cut = round(cut * 24) / 24 if cut and 0.8 < cut < dur - 0.8 else None
+            cut = round(cut * edit.FPS) / edit.FPS if cut and 0.8 < cut < dur - 0.8 else None
+            punches += bool(cut)
         shots.append({**s, **p, "at": at, "dur": dur, "lead": lead, "cut": cut})
         at += dur
     return shots
 
 
-STEPS = ["Characters", "Pictures", "Voices", "Moving shots", "Music and sounds", "Putting it together"]
+STEPS = ["Characters", "Pictures", "Voices", "Moving shots", "Music and sounds", "Editing"]
 
 
-def make(plan: dict, folder: Path, thread: Path, voices: dict, number: int, watch: Watch) -> tuple[Path, list[int]]:
+def make(plan: dict, folder: Path, thread: Path, voices: dict, number: int, watch: Watch, faces=None) -> tuple[Path, list[int]]:
     """The whole film. Returns it, and the shots that had to stay still pictures."""
-    lost = draw(plan, folder, thread, watch)
+    from . import film
+    kinds = {s["n"]: s for s in plan["shots"]}
+    drawn = [n for n, s in kinds.items() if s["kind"] in DRAWN]
+    parts = {n: {} for n in kinds}
+    for n, s in kinds.items():
+        if s["kind"] == "screen":
+            real = film.screen(s["file"], thread)  # looked at when the plan came in; look again before it is used
+            if not real:
+                raise Trouble(f"The screen for scene \u201c{s['scene'] or s['n']}\u201d is gone. Attach it again and tell me to use it.")
+            parts[n] = {"clip" if real.suffix.lower() in film.RECORDINGS else "still": real, "size": edit.size(real)}
+    watch.step(0)
+    if plan["cast"]:
+        watch.log(f"{', '.join(c['name'] for c in plan['cast'])}: sent to the picture model ({PICTURE})")
+    try:
+        refs = characters(plan, folder, faces)
+    except Exception as error:
+        log.warning("characters: %s", str(error)[:300])
+        raise Trouble("I couldn't draw the characters. Press Make it to try again, or change how they look.") from error
+    watch.step(1)
+    stills = gather(lambda n: picture(plan, kinds[n], folder, refs), drawn, watch, lambda n: short(kinds[n]), f"the picture model ({PICTURE})")
+    lost = [n for n, p in stills.items() if not p]
     if lost:
-        raise Trouble(f"I couldn't draw shot {', '.join(map(str, lost))}. Change what happens there, or press Make the film to try again.")
-    stills = {int(k): Path(v) for k, v in json.loads((folder / "pictures.json").read_text()).items()}
+        raise Trouble(f"I couldn't draw this: \u201c{kinds[lost[0]]['tell']}\u201d Press Make it to try again, or change what happens there.")
     cast = {c["name"]: c for c in plan["cast"]}
     fallback = next(iter(voices.values()), None)
-    kinds = {s["n"]: s for s in plan["shots"]}
-    talking = [s["n"] for s in plan["shots"] if s["line"]]
+    talking = [n for n, s in kinds.items() if s["line"]]
     if talking and not fallback:
         raise Trouble("No voice is set up yet, so I can't make a film where people speak.")
 
@@ -548,21 +355,38 @@ def make(plan: dict, folder: Path, thread: Path, voices: dict, number: int, watc
     watch.step(2)
     lines = gather(say, talking, watch, lambda n: f"{kinds[n]['who'] or 'Voice'}  \u201c{kinds[n]['line']}\u201d", f"the voice model ({SPEECH})", workers=3)
     if any(v is None for v in lines.values()):
-        raise Trouble("The voices didn't answer. Press Make the film to try again: the pictures are kept.")
+        raise Trouble("The voices didn't answer. Press Make it to try again: the pictures are kept.")
     watch.step(3)
-    clips = gather(lambda n: moving(plan, kinds[n], stills[n], lines[n][0] if n in lines else None, folder), list(kinds), watch,
+    clips = gather(lambda n: moving(plan, kinds[n], stills[n], lines[n][0] if n in lines else None, folder), drawn, watch,
                    lambda n: short(kinds[n]), "the video model", workers=10)
     watch.step(4)
-    parts = {n: {"still": stills[n], "clip": clips[n], **({"voice": lines[n][0], "words": lines[n][1]} if n in lines else {})} for n in kinds}
+    for n in kinds:
+        if n in stills:
+            parts[n] = {"still": stills[n], "clip": clips[n]}
+        if n in lines:
+            parts[n] |= {"voice": lines[n][0], "words": lines[n][1]}
     shots = timeline(plan, parts)
     total = sum(s["dur"] for s in shots)
-    wanted = [i for i, s in enumerate(shots) if s["sound"]]
-    score = plan["music"] + f". Instrumental film score, {round(total)} seconds, starts at once."
-    effects = gather(lambda i: sound(shots[i]["sound"], shots[i]["dur"], folder) if i >= 0 else sound(score, total, folder, True),
-                     wanted + ([-1] if plan["music"] else []), watch, lambda i: f"Sound  {shots[i]['sound']}" if i >= 0 else f"Music  {plan['music']}",
-                     "the sound model", workers=4)
-    for i in wanted:
-        shots[i]["effect"] = effects[i]
+    page, cues = edit.compose(plan, shots, folder / f"edit-{number}")
+    jobs_ = {("effect", i): (lambda s=s: sound(s["sound"], s["dur"], folder)) for i, s in enumerate(shots) if s["sound"]}
+    jobs_ |= {("kit", k): (lambda k=k: sound(*edit.KIT[k], (faces.folder if faces else folder) / "kit")) for k in sorted({c for c, _ in cues})}
+    if plan["music"]:
+        jobs_["music"] = lambda: sound(f"{plan['music']}. Instrumental film score, {round(total)} seconds, starts at once.", total, folder, True)
+    title = lambda k: f"Music  {plan['music']}" if k == "music" else f"Sound  {shots[k[1]]['sound']}" if k[0] == "effect" else f"Sound  {k[1]}"
+    made = gather(lambda k: jobs_[k](), list(jobs_), watch, title, "the sound model", workers=4)
+    for i, s in enumerate(shots):
+        s["effect"] = made.get(("effect", i))
     watch.step(5)
-    film = join(plan, shots, effects.get(-1), folder, folder / f"film-{number}.mp4", watch=watch)
-    return film, [n for n, c in clips.items() if c is None and kinds[n]["kind"] != "screen"]
+    frames = lambda done, of: watch.part("cut", "Cutting the picture", NOW, f"{done * 100 // max(of, 1)}%")
+    frames(0, 1)
+    silent = twice(lambda: edit.render(page, folder / f"picture-{number}.mp4", frames))
+    watch.part("cut", "Cutting the picture", DONE)
+    watch.part("mix", "Mixing the sound", NOW)
+    mix = edit.mix(shots, cues, {k[1]: v for k, v in made.items() if k[0] == "kit" and v}, made.get("music"), folder, folder / f"sound-{number}.wav")
+    out = edit.join(silent, mix, folder / f"film-{number}.mp4")
+    watch.part("mix", "Mixing the sound", DONE)
+    wrong = edit.faults(out, shots, mix)
+    if wrong:  # better no film than a broken one
+        log.error("the film did not pass: %s", wrong)
+        raise Trouble(f"I made the film, but it isn't right: {wrong[0]}. Press Make it and I'll cut it again.")
+    return out, [n for n, c in clips.items() if c is None]

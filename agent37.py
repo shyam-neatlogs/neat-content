@@ -55,7 +55,7 @@ HOSTS = sorted([
 ])
 CONFIG = {
     "name": "neat-content", "type": "default", "region": "us",
-    "resources": {"cpu": 2, "memory": 4, "disk": 12},
+    "resources": {"cpu": 4, "memory": 16, "disk": 20},
     "auto_sleep": False, "auto_wake": False, "auto_delete_seconds": None,
     "network": {"allow": HOSTS},
     "budget": {"monthly_cap_micros": 0, "credit_micros": 0},
