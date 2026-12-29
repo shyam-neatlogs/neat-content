@@ -33,7 +33,7 @@ def allowed(command):
         return True
     if words[0] == "step":
         return True
-    return all(w.split("/")[-1] in READ_ONLY for w in words)
+    return all(w == "step" or w.split("/")[-1] in READ_ONLY for w in words)  # a look, then a step, is fine
 
 
 def is_browser_look(command: str) -> bool:

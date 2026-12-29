@@ -42,8 +42,7 @@ The prompt names the person who asked and says whether a personal voice is set u
 
 ## The pack: what is true and what the platform wants
 
-The pack is the folder in `$NEATCONTENT_PACK` (run `echo $NEATCONTENT_PACK` once to get its path,
-then read its files with your Read tool).
+The prompt names the pack folder. Read its files with your Read tool.
 
 - `company.md`: what neatlogs is, the claims it may make, the proof points it may use. Read it
   before any piece that mentions the product.

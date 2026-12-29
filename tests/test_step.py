@@ -30,6 +30,7 @@ class StepTests(unittest.TestCase):
         self.assertEqual(code, 2)
         self.assertIn("step --macro", err)
         self.assertEqual(hook("ls && python3 work/make.py")[0], 2)
+        self.assertEqual(hook('echo hi; step --macro a --meso b --micro c -- lint --platform x work/x.md')[0], 0)
         self.assertEqual(hook("FOO=1 python3 x.py")[0], 2)
 
     def test_hook_refuses_secrets_even_through_step(self):

@@ -114,6 +114,7 @@ def build_prompt(ask: str, run: int, context: str = "", quiet: bool = False, req
              "you write, and write as them." if persona else
              "No personal voice is set up for them, so write in the company voice from the pack.")
     who = f"Asked by: {requester or user} (Slack ID {user}). {voice}\n\n" if user or requester else ""
+    who += f"The pack (company facts, company voice, platform rules) is the folder {PACK}.\n\n"
     return (
         thread + f"The request to act on now:\n\n{ask}\n\n" + who + (QUIET if quiet else "") +
         "First decide what this message needs. If it is a greeting, a question or chat, just answer it "
