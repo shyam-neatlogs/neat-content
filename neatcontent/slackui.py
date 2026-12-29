@@ -13,20 +13,16 @@ from __future__ import annotations
 import logging
 import time
 
-from . import progress
+from . import feedback, progress
 
 log = logging.getLogger("neatcontent.ui")
 
 LOADING = ["is reading the thread…", "is reading how you write…", "is drafting…", "is checking the draft…"]
 
 
-def feedback_blocks(job_key: str) -> list[dict]:
-    return [{"type": "context_actions", "elements": [{
-        "type": "feedback_buttons", "action_id": "neatcontent_feedback",
-        "positive_button": {"text": {"type": "plain_text", "text": "Good"}, "value": f"good|{job_key}",
-                            "accessibility_label": "This reply was helpful"},
-        "negative_button": {"text": {"type": "plain_text", "text": "Not right"}, "value": f"bad|{job_key}",
-                            "accessibility_label": "This reply was not helpful"}}]}]
+def feedback_blocks(job_key: str, draft: bool = True) -> list[dict]:
+    """Approve / Revise / Not right under a draft. Chat answers and failures get no buttons."""
+    return feedback.draft_buttons(job_key) if draft else []
 
 
 def task_status(call: dict) -> str:
@@ -156,7 +152,9 @@ class ThreadUI:
                 self.status()  # Slack drops an old status; refresh it while the job runs
 
     # 3. reply -------------------------------------------------------------------------
-    def finish(self, records: list[dict], reply: str, ok: bool, seconds: float, job_key: str) -> None:
+    def finish(self, records: list[dict], reply: str, ok: bool, seconds: float, job_key: str,
+               draft: bool = True) -> None:
+        buttons = feedback_blocks(job_key, draft and ok)
         reply = reply.strip() or ("Done." if ok else "That didn't work. Try again, or ask for something smaller.")
         self.final = True
         if records:
@@ -166,7 +164,7 @@ class ThreadUI:
                 self.call("chat.appendStream", channel=self.job.channel, ts=self.stream_ts,
                           chunks=[{"type": "markdown_text", "text": "\n\n" + reply[:11000]}])
                 self.call("chat.stopStream", channel=self.job.channel, ts=self.stream_ts,
-                          blocks=feedback_blocks(job_key))
+                          **({"blocks": buttons} if buttons else {}))
                 self.status("")
                 return
             except Exception as error:
@@ -179,7 +177,7 @@ class ThreadUI:
                 pass
         try:
             self.client.chat_postMessage(channel=self.job.channel, thread_ts=self.job.thread, text=reply[:3000],
-                                         blocks=[{"type": "markdown", "text": reply[:11000]}] + feedback_blocks(job_key))
+                                         blocks=[{"type": "markdown", "text": reply[:11000]}] + buttons)
         except Exception as error:
             log.warning("rich reply failed, plain text: %s", _err(error))
             self.client.chat_postMessage(channel=self.job.channel, thread_ts=self.job.thread, text=reply[:3000])

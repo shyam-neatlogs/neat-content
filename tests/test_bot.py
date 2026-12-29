@@ -90,7 +90,7 @@ class BotTests(unittest.TestCase):
         posts = [c[1] for c in slack.calls if c[0] == "post"]
         self.assertEqual(len(posts), 1)  # just the reply, no "Working on it"
         self.assertEqual(posts[0]["blocks"][0], {"type": "markdown", "text": "Drew a 2x2 of button states."})
-        self.assertEqual(posts[0]["blocks"][1]["type"], "context_actions")
+        self.assertEqual(posts[0]["blocks"][1]["type"], "actions")
         statuses = [c[1]["status"] for c in slack.calls if c[0] == "api" and c[1]["method"] == "assistant.threads.setStatus"]
         self.assertEqual(statuses[0], "is thinking…")
         self.assertEqual(statuses[-1], "")
@@ -271,7 +271,7 @@ class StreamTests(unittest.TestCase):
         self.assertEqual(tasks[-1]["status"], "complete")
         self.assertEqual("".join(t.get("output", "") for t in tasks), "Build four cells\n"); self.assertEqual(tasks[-1]["title"], "Build the board")
         stop = [c[1] for c in slack.calls if c[0] == "api" and c[1]["method"] == "chat.stopStream"][0]
-        self.assertEqual(stop["blocks"][0]["elements"][0]["type"], "feedback_buttons")
+        self.assertEqual([e["text"]["text"] for e in stop["blocks"][0]["elements"]], ["Approve", "Revise", "Not right"])
         self.assertFalse([c for c in slack.calls if c[0] == "post"])  # reply went into the stream
 
     def test_falls_back_to_an_updated_message_when_streaming_is_refused(self):
@@ -283,12 +283,6 @@ class StreamTests(unittest.TestCase):
         posts = [c[1] for c in slack.calls if c[0] == "post"]
         self.assertIn("Draw button states", json.dumps(posts[0]["blocks"]))  # intent tree message
         self.assertEqual(posts[-1]["blocks"][0]["type"], "markdown")  # then the reply
-
-    def test_feedback_is_logged(self):
-        bot = app.Bot(FakeSlack(), self.home, fake_claude())
-        bot.on_feedback({"user": {"id": "U2"}, "actions": [{"value": "good|C1:100.1"}]})
-        entry = json.loads((self.home / "feedback.jsonl").read_text())
-        self.assertEqual((entry["verdict"], entry["job"], entry["user"]), ("good", "C1:100.1", "U2"))
 
 
 class ChoiceTests(unittest.TestCase):

@@ -56,6 +56,7 @@ class Result:
     session: str | None = None
     out_dir: Path | None = None
     debug: dict = field(default_factory=dict)  # how the run ended, for the trace
+    drafts: dict = field(default_factory=dict)  # platform -> the text written this run (work/<platform>.md)
 
 
 def clean_ask(text: str) -> str:
@@ -168,6 +169,15 @@ def agent_env(job: Job, ask: str, progress: Path | None, persona: Path | None = 
     return env
 
 
+def drafts_since(work: Path, since: float) -> dict:
+    """The drafts this run wrote or changed, by platform (the file's name)."""
+    out = {}
+    for path in sorted(work.glob("*.md")):
+        if path.stat().st_mtime >= since - 1 and path.stat().st_size <= 200_000:
+            out[path.stem.lower()] = path.read_text()
+    return out
+
+
 def collect(folder: Path) -> list[Path]:
     files = sorted(p for p in folder.rglob("*")
                    if p.is_file() and p.suffix.lower() in KINDS and p.stat().st_size <= MAX_BYTES)
@@ -213,6 +223,7 @@ def run_job(job: Job, home: Path = HOME, runner=subprocess.run, context: str = "
         if result.session:
             save_session(home, key, result.session)
         result.files = collect(out)
+        result.drafts = drafts_since(folder / "work", wall)
         failed = proc.returncode != 0 or data.get("is_error") or not data
         if failed:
             result.reply = "That run failed before it finished. Try again, or ask for something smaller."

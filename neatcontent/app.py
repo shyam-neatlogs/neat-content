@@ -18,7 +18,8 @@ import time
 import urllib.request
 from pathlib import Path
 
-from . import choices, jobs, progress, slackui
+from . import choices, feedback, jobs, personas, progress, slackui
+from .store import Store
 
 log = logging.getLogger("neatcontent")
 
@@ -55,6 +56,7 @@ class Bot:
         self.names: dict[str, str] = {}
         self.me = None
         self.team = ""  # our workspace, from auth.test: streaming in channels needs it
+        self.store = Store(Path(home))
 
     # ---- jobs survive a restart ------------------------------------------------------
     def pending_dir(self):
@@ -255,7 +257,11 @@ class Bot:
             if result.reply.strip() == jobs.NOREPLY and not result.files:
                 ui.status("")
                 return result  # not for us: say nothing
-            ui.finish(progress.read(path), result.reply, result.ok, time.monotonic() - started, key)
+            is_draft = bool(result.drafts or result.files or "```" in result.reply)
+            if result.drafts:
+                self.store.save_drafts(job.user, job.channel, job.thread, result.debug.get("run", 0),
+                                       jobs.clean_ask(job.text), result.drafts)
+            ui.finish(progress.read(path), result.reply, result.ok, time.monotonic() - started, key, is_draft)
             self.deliver(job, result)
             return result
         except Exception as error:
@@ -298,6 +304,13 @@ class Bot:
                                              text="Details", blocks=doc["blocks"])
             except Exception as error:
                 log.warning("extra blocks refused: %s", slackui._err(error))
+        for rule in doc.get("remember") or []:  # a lasting preference they stated: saved only if they confirm
+            try:
+                self.client.chat_postMessage(channel=job.channel, thread_ts=job.thread,
+                                             text=f"Remember this for next time? {rule}",
+                                             blocks=feedback.remember_blocks(job.user, rule))
+            except Exception as error:
+                log.warning("remember question refused: %s", slackui._err(error))
         if doc.get("choices"):
             text, blocks = choices.message(doc, file_ids)
             for attempt in range(5):  # a just-uploaded file needs a moment before an image block takes it
@@ -339,13 +352,98 @@ class Bot:
                          "text": f"(picked {label}) {action.get('value', '')}"})
 
     def on_feedback(self, body: dict) -> None:
+        """A press on Approve / Revise / Not right, on a reason, or on Remember / No / Undo."""
         action = (body.get("actions") or [{}])[0]
-        value = str(action.get("value", ""))
-        entry = {"at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
-                 "user": (body.get("user") or {}).get("id"), "verdict": value.split("|")[0],
-                 "job": value.split("|", 1)[-1]}
-        with open(self.home / "feedback.jsonl", "a") as fh:
-            fh.write(__import__("json").dumps(entry) + "\n")
+        aid, value = str(action.get("action_id", "")), str(action.get("value", ""))
+        user = (body.get("user") or {}).get("id", "")
+        channel = (body.get("channel") or {}).get("id") or (body.get("container") or {}).get("channel_id")
+        message = body.get("message") or {}
+        thread = message.get("thread_ts") or message.get("ts")
+        if not channel or not thread or not may_ask(user):
+            return
+        name = self.name_of(user)
+
+        def replace(line: str, blocks: list | None = None) -> None:
+            try:
+                self.client.chat_update(channel=channel, ts=message.get("ts"), text=line,
+                                        blocks=blocks or feedback.without_buttons(message.get("blocks"), line))
+            except Exception as error:
+                log.warning("could not update the message: %s", slackui._err(error))
+
+        def say(text: str, blocks: list | None = None) -> None:
+            self.client.chat_postMessage(channel=channel, thread_ts=thread, text=text, **({"blocks": blocks} if blocks else {}))
+
+        if aid == feedback.APPROVE:
+            self.store.event(user, channel, thread, value, "approve")
+            learned = self.learn_from_approval(user, name, channel, thread)
+            replace(f":white_check_mark: Approved by {name}" + (". I saved what changed from my first draft." if learned else ""))
+        elif aid == feedback.REVISE:
+            self.store.event(user, channel, thread, value, "revise")
+            self.follow(channel, thread)
+            replace(f"{name} asked for changes")
+            say(feedback.ASK_CHANGE)
+        elif aid == feedback.BAD:
+            self.store.event(user, channel, thread, value, "not_right")
+            self.follow(channel, thread)
+            replace(f"{name} said this is not right")
+            say(feedback.ASK_WHY, feedback.why_blocks(value))
+        elif aid.startswith(feedback.WHY):
+            label, instruction = feedback.REASONS[min(int(aid[len(feedback.WHY):] or 0), len(feedback.REASONS) - 1)]
+            self.store.event(user, channel, thread, value, "why", label)
+            replace(f"{name}: {label}")
+            self.on_mention({"user": user, "channel": channel, "thread_ts": thread,
+                             "ts": str(action.get("action_ts") or message.get("ts")),
+                             "team": (body.get("team") or {}).get("id", ""),
+                             "text": f"(feedback on the last draft: {label}) {instruction}"})
+        elif aid in (feedback.RULE_SAVE, feedback.RULE_SKIP):
+            try:
+                data = json.loads(value)
+            except ValueError:
+                return
+            if data.get("u") != user:  # a rule about someone's writing is theirs to set
+                try:
+                    self.client.chat_postEphemeral(channel=channel, thread_ts=thread, user=user,
+                                                   text="Only the person this is about can answer that.")
+                except Exception:
+                    pass
+                return
+            if aid == feedback.RULE_SKIP:
+                replace("Not saved.", [feedback.note(f"Not saved: {data.get('r', '')}")])
+                return
+            folder = personas.ensure(self.home, user, name)
+            rule_id = self.store.add_rule(user, data.get("r", ""), channel, thread)
+            personas.write_rules(folder, self.store.rules(user))
+            personas.changelog(folder, f'{name} confirmed a rule: "{data.get("r", "")}"')
+            replace(f"Saved for {name}: {data.get('r', '')}", feedback.saved_blocks(name, data.get("r", ""), rule_id))
+        elif aid == feedback.RULE_UNDO:
+            rule = self.store.rule(int(value)) if value.isdigit() else None
+            if not rule or rule["user"] != user:
+                return
+            self.store.set_rule(rule["id"], "undone")
+            folder = personas.ensure(self.home, user, name)
+            personas.write_rules(folder, self.store.rules(user))
+            personas.changelog(folder, f'Removed a rule at {name}\'s request: "{rule["rule"]}"')
+            replace("Removed.", [feedback.note(f"Removed: {rule['rule']}")])
+
+    def learn_from_approval(self, user: str, name: str, channel: str, thread: str) -> bool:
+        """When the approved draft differs from the first one, keep both and what the person said in
+        between, in their voice folder. An approval with no changes teaches nothing and saves nothing."""
+        folder = jobs.persona_dir(self.home, user)
+        if not folder:
+            return False
+        by_platform: dict[str, list[dict]] = {}
+        for d in self.store.drafts(user, channel, thread):
+            by_platform.setdefault(d["platform"], []).append(d)
+        saved = False
+        for platform, rounds in by_platform.items():
+            first, final = rounds[0], rounds[-1]
+            if first["body"].strip() == final["body"].strip():
+                continue
+            said = [r["ask"] for r in rounds[1:] if r["ask"]]
+            personas.save_contrast(folder, platform, f"{channel}-{thread}", first["body"], final["body"], said)
+            personas.changelog(folder, f"Saved a first-draft-versus-approved pair for {platform} from a thread.")
+            saved = True
+        return saved
 
     def worker(self, pause: float = 2.0) -> None:
         while True:
@@ -390,8 +488,8 @@ def main() -> None:
         ack()
         bot.on_choice(body)
 
-    @app.action("neatcontent_feedback")
-    def feedback(ack, body):
+    @app.action(_re.compile(feedback.PATTERN))
+    def pressed(ack, body):
         ack()
         bot.on_feedback(body)
 

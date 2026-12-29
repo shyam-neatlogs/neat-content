@@ -27,9 +27,15 @@ class Console:
     def __init__(self, names: dict, history: Path):
         self.names, self.history = names, history
 
-    def log(self, who: str, text: str) -> None:
+    def log(self, who: str, text: str, blocks=None) -> None:
         with open(self.history, "a") as fh:
-            fh.write(json.dumps({"user": who, "text": text, "ts": f"{time.time():.6f}"}) + "\n")
+            fh.write(json.dumps({"user": who, "text": text, "ts": f"{time.time():.6f}", "blocks": blocks or []}) + "\n")
+
+    def messages(self) -> list[dict]:
+        try:
+            return [json.loads(l) for l in self.history.read_text().splitlines()]
+        except OSError:
+            return []
 
     def chat_postMessage(self, **kw):
         blocks = kw.get("blocks") or []
@@ -38,11 +44,19 @@ class Console:
         for b in blocks:
             if b.get("type") == "actions":
                 print("  buttons: " + " | ".join(e["text"]["text"] for e in b["elements"]))
-        self.log("BOT", text)
+        self.log("BOT", text, blocks)
         return {"ts": f"{time.time():.6f}"}
 
     def chat_update(self, **kw):
+        print("  (message now reads) " + kw.get("text", ""))
+        for b in kw.get("blocks") or []:
+            if b.get("type") == "actions":
+                print("  buttons: " + " | ".join(e["text"]["text"] for e in b["elements"]))
+        self.log("BOT", kw.get("text", ""), kw.get("blocks"))
         return {"ts": kw.get("ts")}
+
+    def chat_postEphemeral(self, **kw):
+        print("  (only you see) " + kw.get("text", ""))
 
     def api_call(self, method, json=None):
         if method in ("chat.startStream", "chat.appendStream"):
@@ -60,12 +74,8 @@ class Console:
         return {"user": {"profile": {"display_name": self.names.get(user, user)}}}
 
     def conversations_replies(self, **kw):
-        try:
-            lines = [json.loads(l) for l in self.history.read_text().splitlines()]
-        except OSError:
-            lines = []
         return {"messages": [{"user": m["user"], "text": m["text"], "ts": m["ts"],
-                              **({"bot_id": "B1"} if m["user"] == "BOT" else {})} for m in lines]}
+                              **({"bot_id": "B1"} if m["user"] == "BOT" else {})} for m in self.messages()]}
 
 
 def main() -> None:
@@ -73,7 +83,8 @@ def main() -> None:
     parser.add_argument("--user", required=True, help="Slack user ID of the person asking")
     parser.add_argument("--name", default="")
     parser.add_argument("--thread", default=time.strftime("cli-%H%M%S"))
-    parser.add_argument("ask")
+    parser.add_argument("--press", help="press the newest button with this label instead of asking")
+    parser.add_argument("ask", nargs="?", default="")
     a = parser.parse_args()
     home = Path(os.environ["NEATCONTENT_HOME"])
     home.mkdir(parents=True, exist_ok=True)
@@ -85,6 +96,19 @@ def main() -> None:
     bot = app.Bot(console, home)
     bot.me = "BOT"
     ts = f"{time.time():.6f}"
+    if a.press:
+        for m in reversed(console.messages()):
+            for el in [e for b in m.get("blocks") or [] if b.get("type") == "actions" for e in b["elements"]]:
+                if el["text"]["text"].lower() == a.press.lower():
+                    bot.on_feedback({"actions": [{**el, "action_ts": ts}], "user": {"id": a.user},
+                                     "channel": {"id": "CLI"}, "message": {"ts": m["ts"], "thread_ts": a.thread,
+                                                                           "blocks": m["blocks"]}})
+                    if bot.queue.qsize():
+                        bot.work_one()
+                    return
+        raise SystemExit(f"No button labelled {a.press!r} in thread {a.thread}.")
+    if not a.ask:
+        raise SystemExit("Give the request, or --press LABEL.")
     console.log(a.user, a.ask)
     bot.on_mention({"user": a.user, "channel": "CLI", "ts": ts, "thread_ts": a.thread, "text": a.ask})
     result = bot.work_one()

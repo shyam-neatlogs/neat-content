@@ -63,6 +63,7 @@ reply ("give me the real number and I'll put it in the first line").
 3. Write the draft into `./work/` as a plain text file, one file per platform
    (`work/x.md`, `work/linkedin.md`). Several posts in one file are separated by a line holding only `---`.
    The file holds only the words to be posted: no headings, no labels, no Markdown.
+   Write it with your Write tool, never with the shell.
 4. Revise once against the habits and measured numbers. Cut anything the person would not say.
 5. Check it:
 
@@ -124,9 +125,15 @@ read-only looks such as `ls`, `cat`, `grep`):
 ## When someone tells you how they write
 
 If the person states something lasting about their own writing ("never use emojis", "I don't end
-with a question", "always lowercase on X"), follow it in this thread and say one line at the end of
-your reply: "Want me to remember that for next time: <the rule in their words>?" Do not save it
-yourself. A one-off ask for this draft ("make this one shorter") is not a rule.
+with a question", "always lowercase on X"), follow it in this thread, and offer to keep it: write
+`./out/<n>/reply.json` with the rule in their own words:
+
+    {"remember": ["I never use emojis"]}
+
+They get a Remember / No question with buttons; the rule is saved only if they press Remember, so
+do not ask about it in your message and never say it is saved. Up to two rules per reply. A one-off
+ask for this draft ("make this one shorter") is not a rule. `reply.json` may hold `remember` and
+`choices` together.
 
 ## Limits
 

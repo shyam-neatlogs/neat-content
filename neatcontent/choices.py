@@ -36,7 +36,10 @@ def load(out_dir: Path) -> dict:
             choices.append({"label": str(c["label"])[:70], "then": str(c["then"])[:1900],
                             "note": str(c.get("note", ""))[:300], "image": str(c.get("image", ""))})
     blocks = doc.get("blocks") if isinstance(doc.get("blocks"), list) else []
-    return {"question": str(doc.get("question", ""))[:2900], "choices": choices, "blocks": blocks[:20]}
+    remember = [str(r).strip()[:400] for r in doc.get("remember") or [] if str(r).strip()] \
+        if isinstance(doc.get("remember"), list) else []
+    return {"question": str(doc.get("question", ""))[:2900], "choices": choices, "blocks": blocks[:20],
+            "remember": remember[:2]}
 
 
 def short(label: str) -> str:
