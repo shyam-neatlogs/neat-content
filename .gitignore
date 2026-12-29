@@ -4,3 +4,4 @@ __pycache__/
 .superpowers/
 data/
 .DS_Store
+build/

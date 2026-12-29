@@ -1,49 +1,41 @@
-# neat-content bot: Agent37 Claude Code base + Facet (Linux CLI) + Slack Socket Mode listener.
-# Everything is baked under /opt (the home folder /home/node is masked at runtime).
+# neat-content bot on Agent 37: the Claude Code base image, the Slack listener and its locked-down tools.
+# Everything is baked under /opt/neatcontent and owned by root, so a run can read it but never change it.
+# The home folder is the machine's disk and is masked at run time: nothing is baked there.
 FROM ghcr.io/agent37-platform/claude-code-base:latest
 
 USER root
 ENV DEBIAN_FRONTEND=noninteractive
 
-# Fonts: Inter from Debian; Instrument Sans and Geist Mono (the Neatlogs identity) from google/fonts.
+# bubblewrap and socat: Claude Code's sandbox on Linux (every run needs it). python3-venv: the listener.
+# chromium, ffmpeg and fonts: for rendering a product clip; the text runs do not use them.
 RUN apt-get update \
- && apt-get install -y --no-install-recommends fonts-inter fonts-dejavu-core fonts-noto-color-emoji fontconfig curl ca-certificates chromium git gh openssh-client \
- && mkdir -p /usr/local/share/fonts/neatcontent \
- && curl -fsSL -o "/usr/local/share/fonts/neatcontent/InstrumentSans.ttf" \
-      "https://raw.githubusercontent.com/google/fonts/main/ofl/instrumentsans/InstrumentSans%5Bwdth%2Cwght%5D.ttf" \
- && curl -fsSL -o "/usr/local/share/fonts/neatcontent/InstrumentSans-Italic.ttf" \
-      "https://raw.githubusercontent.com/google/fonts/main/ofl/instrumentsans/InstrumentSans-Italic%5Bwdth%2Cwght%5D.ttf" \
- && curl -fsSL -o "/usr/local/share/fonts/neatcontent/GeistMono.ttf" \
-      "https://raw.githubusercontent.com/google/fonts/main/ofl/geistmono/GeistMono%5Bwght%5D.ttf" \
- && fc-cache -f \
- && rm -rf /var/lib/apt/lists/*
+ && apt-get install -y --no-install-recommends bubblewrap socat python3-venv ca-certificates \
+      chromium ffmpeg fontconfig fonts-inter fonts-noto-color-emoji \
+ && rm -rf /var/lib/apt/lists/* \
+ && bwrap --version && chromium --version
 
-# agent-browser drives the kept headless Chromium (boot/browser.sh) over CDP.
-# --prefix /usr/local: the base image's npm prefix is under /home/node, which the disk covers at runtime.
-RUN npm install -g --prefix /usr/local agent-browser@0.45.0 && /usr/local/bin/agent-browser --version && chromium --version
-ENV AGENT_BROWSER_EXECUTABLE_PATH=/usr/bin/chromium
+# The Claude Code version the sandbox check was last passed on. --prefix: the base image's own npm
+# prefix is in the home folder, which the disk covers at run time.
+ARG CLAUDE_CODE_VERSION=2.1.358
+RUN npm install -g --prefix /usr/local @anthropic-ai/claude-code@${CLAUDE_CODE_VERSION} \
+ && /usr/local/bin/claude --version
 
-# Facet: the Linux CLI built from Facet main on the owner's Mac (build/facet), and its skill.
-COPY vendor/facet /usr/local/bin/facet
-RUN chmod 0755 /usr/local/bin/facet && /usr/local/bin/facet --version
-
-# Listener.
+# The listener's own Python, built on the system one (the image's default python3 lives in the home folder).
 COPY requirements.txt /opt/neatcontent/requirements.txt
-RUN python3 -m venv /opt/neatcontent/venv \
+RUN /usr/bin/python3 -m venv /opt/neatcontent/venv \
  && /opt/neatcontent/venv/bin/pip install --no-cache-dir -r /opt/neatcontent/requirements.txt
+
+# The same layout as the repo, so every path the bot works out from its own location holds here too.
 COPY neatcontent /opt/neatcontent/neatcontent
-COPY library/designs.py /usr/local/bin/designs
-COPY library/step.py /usr/local/bin/step
-COPY library/dev_signin.py /usr/local/bin/dev-signin
-COPY library/qat_up.py /usr/local/bin/qat-up
-COPY library/app_code.py /usr/local/bin/app-code
-COPY library/require_step.py /opt/neatcontent/require_step.py
-COPY boot/claude-settings.json /opt/neatcontent/claude-settings.json
-COPY boot /opt/neatcontent/boot
+COPY library /opt/neatcontent/library
+COPY bin /opt/neatcontent/bin
+COPY pack /opt/neatcontent/pack
 COPY skill /opt/neatcontent/skill
-COPY skills /opt/neatcontent/skills
-RUN chmod 0755 /opt/neatcontent/boot/*.sh /usr/local/bin/designs /usr/local/bin/step /usr/local/bin/dev-signin /usr/local/bin/qat-up /usr/local/bin/app-code && chmod -R a+rX /opt/neatcontent \
- && chmod 0755 /opt/neatcontent/skills/facet-kit/scripts/fk /opt/neatcontent/skills/neat-soft/scripts/*.sh \
- && ln -sf /opt/neatcontent/skills/facet-kit/scripts/fk /usr/local/bin/fk
+COPY scripts /opt/neatcontent/scripts
+COPY tests /opt/neatcontent/tests
+COPY boot /opt/neatcontent/boot
+RUN chmod 0755 /opt/neatcontent/bin/* /opt/neatcontent/boot/*.sh \
+ && chown -R root:root /opt/neatcontent \
+ && chmod -R a+rX,go-w /opt/neatcontent
 
 USER node

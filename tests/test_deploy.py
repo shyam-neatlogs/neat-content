@@ -1,0 +1,207 @@
+"""The files that put the bot on its Agent 37 machine: what goes into the image, what the machine may
+reach, and how the owner's secrets are read."""
+import io
+import os
+import re
+import subprocess
+import sys
+import tarfile
+import tempfile
+import unittest
+from contextlib import redirect_stdout
+from pathlib import Path
+from unittest import mock
+
+ROOT = Path(__file__).resolve().parents[1]
+if not (ROOT / "agent37.py").is_file():
+    raise unittest.SkipTest("the deploy files stay on the owner's Mac; nothing to test on the machine")
+sys.path.insert(0, str(ROOT))
+import agent37  # noqa: E402
+import context  # noqa: E402
+
+DESIGN_TOOL = re.compile(r"facet|designs|dev[-_]signin|qat|app[-_]code|agent-browser|neat-soft|dev\.neatlogs", re.I)
+
+
+class ContextTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.out = Path(self.tmp.name)
+        self.root = context.stage(self.out)
+        self.names = {str(p.relative_to(self.root)) for p in self.root.rglob("*") if p.is_file()}
+
+    def test_holds_everything_a_run_needs(self):
+        for name in ("Dockerfile", "requirements.txt", "neatcontent/app.py", "neatcontent/jobs.py",
+                     "library/require_step.py", "library/voice.py", "library/lint.py", "bin/step", "bin/voice",
+                     "bin/lint", "pack/company.md", "pack/lint.json", "pack/platforms/x.md",
+                     "skill/neat-content/SKILL.md", "scripts/check_sandbox.py", "boot/start.sh",
+                     "tests/test_lockdown.py", "neatcontent/build_info.json"):
+            self.assertIn(name, self.names)
+
+    def test_holds_only_tracked_files_from_the_listed_folders(self):
+        tracked = set(subprocess.run(["git", "ls-files"], cwd=ROOT, capture_output=True, text=True).stdout.split())
+        extra = self.names - tracked - {"neatcontent/build_info.json"}
+        self.assertEqual(extra, set())
+        for name in self.names:
+            self.assertFalse(name.startswith(("data/", ".venv/", "build/", ".git")), name)
+            self.assertNotRegex(name, r"\.env$|\.token$|\.key$|\.db$|__pycache__")
+
+    def test_every_path_the_dockerfile_copies_is_staged(self):
+        for line in (self.root / "Dockerfile").read_text().splitlines():
+            if line.startswith("COPY "):
+                source = line.split()[1]
+                self.assertTrue((self.root / source).exists(), source)
+
+    def test_commands_stay_runnable_in_the_tar(self):
+        tar = context.pack(self.root, self.out)
+        with tarfile.open(tar) as archive:
+            modes = {m.name: m.mode for m in archive.getmembers() if m.isfile()}
+            owners = {(m.uid, m.gid, m.mtime) for m in archive.getmembers()}
+        for name in ("bin/step", "bin/voice", "bin/lint", "boot/start.sh", "boot/post-restart.sh"):
+            self.assertEqual(modes[name], 0o755, name)
+        self.assertEqual(modes["neatcontent/app.py"], 0o644)
+        self.assertEqual(owners, {(0, 0, 0)})
+
+    def test_the_tar_is_the_same_for_the_same_files(self):
+        first = context.pack(self.root, self.out).read_bytes()
+        again = context.pack(self.root, self.out).read_bytes()
+        self.assertEqual(first, again)
+
+    def test_build_info_names_the_commit(self):
+        import json
+        info = json.loads((self.root / "neatcontent/build_info.json").read_text())
+        self.assertRegex(info["commit"], r"^[0-9a-f]{7,40}(\+changes)?$")
+        self.assertRegex(info["bot_code"], r"^[0-9a-f]{12}$")
+
+
+class DockerfileTest(unittest.TestCase):
+    text = (ROOT / "Dockerfile").read_text()
+
+    def test_no_design_tool_parts(self):
+        for name in ("Dockerfile", "boot/start.sh", "boot/post-restart.sh", "agent37.py", "context.py"):
+            hits = [l for l in (ROOT / name).read_text().splitlines() if DESIGN_TOOL.search(l)]
+            self.assertEqual(hits, [], name)
+
+    def test_installs_the_sandbox_and_pins_claude_code(self):
+        self.assertRegex(self.text, r"\bbubblewrap\b")
+        self.assertRegex(self.text, r"\bsocat\b")
+        self.assertRegex(self.text, r"claude-code@\$\{CLAUDE_CODE_VERSION\}")
+        self.assertRegex(self.text, r"ARG CLAUDE_CODE_VERSION=\d+\.\d+\.\d+")
+
+    def test_code_is_root_owned_and_the_bot_runs_as_node(self):
+        self.assertEqual(self.text.strip().splitlines()[-1], "USER node")
+        self.assertIn("go-w", self.text)
+        self.assertNotIn("/home/node", "\n".join(l for l in self.text.splitlines() if not l.startswith("#")))
+
+    def test_the_listener_uses_the_system_python_not_the_home_one(self):
+        self.assertIn("/usr/bin/python3 -m venv /opt/neatcontent/venv", self.text)
+
+
+class BootTest(unittest.TestCase):
+    def test_scripts_parse(self):
+        for name in ("boot/start.sh", "boot/post-restart.sh"):
+            done = subprocess.run(["bash", "-n", str(ROOT / name)], capture_output=True, text=True)
+            self.assertEqual(done.returncode, 0, done.stderr)
+
+    def test_start_keeps_one_listener_with_updates_off(self):
+        text = (ROOT / "boot/start.sh").read_text()
+        for part in ("flock -n 9", "NEATCONTENT_HOME", "DISABLE_AUTOUPDATER=1",
+                     "/opt/neatcontent/venv/bin/python -m neatcontent.app"):
+            self.assertIn(part, text)
+        self.assertNotIn("claude-settings.json", text)
+        self.assertFalse((ROOT / "boot/claude-settings.json").exists())  # every run carries its own settings
+
+
+class NetworkTest(unittest.TestCase):
+    def test_the_machine_reaches_only_slack_and_claude(self):
+        for host in agent37.HOSTS:
+            self.assertRegex(host, r"^(\*\.)?(slack\.com|slack-edge\.com|slack-files\.com|anthropic\.com|claude\.ai|claude\.com)$")
+        self.assertEqual(agent37.CONFIG["network"], {"allow": agent37.HOSTS})
+        self.assertFalse(agent37.CONFIG["auto_sleep"])  # Socket Mode needs the listener awake
+
+    def test_the_machine_keeps_claude_code_from_updating_itself(self):
+        self.assertEqual(agent37.CONFIG["env"]["DISABLE_AUTOUPDATER"], "1")
+
+
+class SecretsTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.path = Path(self.tmp.name) / "slack.env"
+
+    def write(self, text, mode=0o600):
+        self.path.write_text(text)
+        self.path.chmod(mode)
+
+    GOOD = "# note\nSLACK_BOT_TOKEN=xoxb-1-abc\nSLACK_APP_TOKEN=xapp-1-abc\nNEATCONTENT_ALLOWED_USERS=U0BQGTEFA9Z,U0CK65L3R2M\n"
+
+    def test_reads_a_private_file(self):
+        self.write(self.GOOD)
+        self.assertEqual(sorted(agent37.read_secrets(self.path)),
+                         ["NEATCONTENT_ALLOWED_USERS", "SLACK_APP_TOKEN", "SLACK_BOT_TOKEN"])
+
+    def test_refuses_a_file_others_can_read(self):
+        self.write(self.GOOD, 0o644)
+        with self.assertRaises(SystemExit) as stop:
+            agent37.read_secrets(self.path)
+        self.assertIn("chmod 600", str(stop.exception))
+
+    def test_refuses_empty_or_wrong_looking_tokens_without_showing_them(self):
+        for text in (self.GOOD.replace("xoxb-1-abc", ""), self.GOOD.replace("xoxb-1-abc", "SECRETVALUE"),
+                     self.GOOD.replace("xapp-1-abc", "xoxb-SECRETVALUE"), self.GOOD + "OTHER=SECRETVALUE\n",
+                     self.GOOD.replace("U0BQGTEFA9Z,U0CK65L3R2M", "SECRETVALUE and more")):
+            self.write(text)
+            with self.assertRaises(SystemExit) as stop:
+                agent37.read_secrets(self.path)
+            self.assertNotIn("SECRETVALUE", str(stop.exception))
+
+    def test_workspace_key_comes_from_a_private_file(self):
+        key = Path(self.tmp.name) / "key"
+        key.write_text("sk_live_abc123\n")
+        key.chmod(0o644)
+        with mock.patch.dict(os.environ, {"AGENT37_KEY_FILE": str(key)}):
+            with self.assertRaises(SystemExit):
+                agent37.operator_key()
+            key.chmod(0o600)
+            self.assertEqual(agent37.operator_key(), "sk_live_abc123")
+        with mock.patch.dict(os.environ, {}, clear=True):
+            with self.assertRaises(SystemExit) as stop:
+                agent37.operator_key()
+            self.assertIn("AGENT37_KEY_FILE", str(stop.exception))
+
+
+class ApproveTest(unittest.TestCase):
+    def test_without_a_terminal_the_word_must_be_given(self):
+        with mock.patch.object(sys.stdin, "isatty", return_value=False, create=True), redirect_stdout(io.StringIO()):
+            with self.assertRaises(SystemExit):
+                agent37.approve("Create a machine.", "CREATE", None)
+            with self.assertRaises(SystemExit):
+                agent37.approve("Create a machine.", "CREATE", "SLACK")
+            agent37.approve("Create a machine.", "CREATE", "CREATE")
+
+
+class VoiceUploadTest(unittest.TestCase):
+    def test_packs_one_voice_folder_and_nothing_else(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            (home / "personas/U7/samples").mkdir(parents=True)
+            (home / "personas/U7/profile.json").write_text("{}")
+            (home / "personas/U7/samples/x.md").write_text("a post")
+            (home / "personas/U8").mkdir()
+            (home / "personas/U8/profile.json").write_text("{}")
+            (home / "holdout/U7").mkdir(parents=True)
+            (home / "holdout/U7/x.md").write_text("held out")
+            (home / "personas/U7/link").symlink_to(home / "holdout/U7/x.md")
+            data = agent37.voice_tar(home, "U7")
+            with tarfile.open(fileobj=io.BytesIO(data)) as archive:
+                names = sorted(m.name for m in archive.getmembers() if m.isfile())
+                self.assertTrue(all(m.isfile() or m.isdir() for m in archive.getmembers()))
+            self.assertEqual(names, ["U7/profile.json", "U7/samples/x.md"])
+            with self.assertRaises(SystemExit):
+                agent37.voice_tar(home, "../holdout/U7")
+            with self.assertRaises(SystemExit):
+                agent37.voice_tar(home, "U9")
+
+
+if __name__ == "__main__":
+    unittest.main()
