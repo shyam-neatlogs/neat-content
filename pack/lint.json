@@ -1,0 +1,212 @@
+{
+  "all": {
+    "rules": [
+      {
+        "id": "brand-casing",
+        "pattern": "(?<![@/\\w.-])(?!neatlogs\\b)(?i:neatlogs)\\b",
+        "flags": "",
+        "severity": "error",
+        "message": "The brand name is always neatlogs, all lowercase, even at the start of a sentence. Change it."
+      },
+      {
+        "id": "not-just-x-its-y",
+        "pattern": "(?:\\b(?:is|are|was|were)\\s+not|[’'](?:s|re)\\s+not|\\b(?:is|are|was|were)n[’']t|(?:\\A|[.!?\\n]\\s*)not)\\s+(?:just|only|merely|simply|about(?!\\s+to\\b))\\b[^.!?\\n]{1,90}[,.;:—–-]\\s*(?:it|this|that|they)(?:[’'](?:s|re)|\\s+(?:is|are|was|were))\\b",
+        "flags": "i",
+        "severity": "error",
+        "message": "\"It's not just X, it's Y\" is a well-measured AI tell. Delete the first half and say Y directly."
+      },
+      {
+        "id": "not-x-its-y",
+        "pattern": "\\b(?:it|this|that)(?:(?:[’']s|\\s+is|\\s+was)\\s+not|\\s+(?:is|was)n[’']t)\\s+(?!just\\b|only\\b|merely\\b|simply\\b|about\\b)[^.,;!?\\n]{1,60}[,.;]\\s*(?:it|this|that)(?:[’']s|\\s+is|\\s+was)\\b",
+        "flags": "i",
+        "severity": "warn",
+        "message": "This looks like \"it's not X, it's Y\". If X is not something people really believe, drop it and say Y."
+      },
+      {
+        "id": "not-only-but",
+        "pattern": "\\bnot\\s+(?:just|only)\\b[^.!?\\n]{1,80}\\bbut\\b",
+        "flags": "i",
+        "severity": "warn",
+        "message": "\"Not just X, but Y\" is a common AI pattern. Say both things plainly, or only the one that matters."
+      },
+      {
+        "id": "dash-as-punctuation",
+        "pattern": "—|(?<=[^\\W\\d])\\s+–\\s+|\\s–\\s+(?=[^\\W\\d])",
+        "flags": "",
+        "severity": "warn",
+        "message": "The company does not use dashes as sentence punctuation. Use a full stop or a comma. Keep it only if the author really writes this way."
+      },
+      {
+        "id": "excited-to-announce",
+        "pattern": "\\b(?:excited|thrilled|proud|delighted|pleased)\\s+to\\s+(?:announce|share|introduce|unveil)\\b",
+        "flags": "i",
+        "severity": "warn",
+        "message": "Press-release opening. Say what happened instead."
+      },
+      {
+        "id": "word-leverage",
+        "pattern": "\\bleverag(?:ing|ed|es)\\b|\\b(?:to|can|and|we|you|teams)\\s+leverage\\b",
+        "flags": "i",
+        "severity": "warn",
+        "message": "Do not use leverage as a verb. Write use."
+      },
+      {
+        "id": "word-unlock",
+        "pattern": "\\bunlock(?:s|ed|ing)?\\s+(?:the\\s+(?:power|potential|value|full)|growth|value|insights?|productivity)\\b",
+        "flags": "i",
+        "severity": "warn",
+        "message": "Marketing use of unlock. Say what the reader can now do."
+      },
+      {
+        "id": "word-seamless",
+        "pattern": "\\bseamless(?:ly)?\\b",
+        "flags": "i",
+        "severity": "warn",
+        "message": "Seamless says nothing. Say which step is gone, or cut it."
+      },
+      {
+        "id": "word-revolutionise",
+        "pattern": "\\brevolutioni[sz](?:e|es|ed|ing)\\b",
+        "flags": "i",
+        "severity": "warn",
+        "message": "Hype word. Say what changed."
+      },
+      {
+        "id": "reveal-phrase",
+        "pattern": "\\bhere[’']s\\s+the\\s+(?:kicker|thing)\\b|\\bthe\\s+real\\s+shift\\b",
+        "flags": "i",
+        "severity": "warn",
+        "message": "Stock reveal phrase. Delete it and state the point."
+      },
+      {
+        "id": "fast-moving-intro",
+        "pattern": "\\bin\\s+today[’']s\\s+(?:fast|rapid|ever|digital|modern|competitive|ai)\\b|\\bin\\s+(?:an?|the)\\s+(?:fast-moving|fast-paced|rapidly\\s+evolving|ever-(?:changing|evolving))\\b",
+        "flags": "i",
+        "severity": "warn",
+        "message": "Generic opening. Start with the event, the failure or the finding."
+      },
+      {
+        "id": "engagement-bait",
+        "pattern": "(?<!the )(?<!first )(?<!in )(?<!my )(?<!a )\\bcomment\\s+(?:below|down\\s+below|[\\\"“‘'][^\\\"”’'\\n]{1,30}[\\\"”’'])|\\btag\\s+(?:someone|a\\s+(?:friend|colleague|founder))\\b|\\b(?:like|repost)\\s+(?:and|if\\s+you)\\s+(?:repost|share|comment|follow|agree)\\b|\\bfollow\\s+(?:me\\s+)?for\\s+more\\b",
+        "flags": "i",
+        "severity": "error",
+        "message": "Engagement bait. LinkedIn says it reduces reach for this, and the team does not do it on any channel. Remove it."
+      },
+      {
+        "id": "generic-closing-question",
+        "pattern": "\\b(?:what\\s+do\\s+you\\s+think|what\\s+are\\s+your\\s+thoughts|what[’']s\\s+your\\s+take|(?:any\\s+)?thoughts|agree|sound\\s+familiar)\\?\\s*\\Z",
+        "flags": "i",
+        "severity": "warn",
+        "message": "Generic closing question. End on the last real point, or ask something specific you want answered."
+      },
+      {
+        "id": "many-emoji",
+        "pattern": "(?s)(?:(?<!\\u200d)[\\U0001F300-\\U0001F3FA\\U0001F400-\\U0001FAFF\\u2600-\\u27BF].*?){3}",
+        "flags": "",
+        "severity": "warn",
+        "message": "Three or more emoji. Use none, or one that does a job."
+      },
+      {
+        "id": "unverified-number",
+        "pattern": "\\b12\\s?%\\s+to\\s+95\\s?%|\\b100x\\s+faster\\b|\\b10,?000\\+?\\s+spans\\b|\\btwice\\s+as\\s+fast\\b|\\b1,?[34]00\\+?\\s+(?:devs|developers|builders)\\b",
+        "flags": "i",
+        "severity": "warn",
+        "message": "This number has no confirmed source or has conflicting versions. Remove it unless the request confirms it."
+      },
+      {
+        "id": "category-observability",
+        "pattern": "\\bevals?\\s*(?:&|and)\\s*observability\\b|\\bneatlogs\\s+is\\s+(?:an?|the)\\s+(?:[\\w-]+\\s+){0,3}observability\\b",
+        "flags": "i",
+        "severity": "warn",
+        "message": "Old category wording. Use \"AI agent evals, monitoring & debugging\"."
+      }
+    ]
+  },
+  "platforms": {
+    "x": {
+      "max_chars": 280,
+      "max_chars_long": 25000,
+      "rules": [
+        {
+          "id": "lowercase-on-x",
+          "pattern": "(?m)(?:^|[.!?]\\s+)(?:The|This|That|These|We|You|Your|Our|It|If|When|How|What|Why|An|And|But|So|There|Here|Most|Every|Now|Introducing)\\b(?![’']?\\s+[A-Z])",
+          "flags": "",
+          "severity": "warn",
+          "message": "Company posts on X are all lowercase. Lowercase the start of this sentence. Ignore this if the author's own voice uses capitals."
+        },
+        {
+          "id": "hashtag-on-x",
+          "pattern": "(?<![\\w&/#])#(?!neatHack\\b)[A-Za-z]\\w*",
+          "flags": "",
+          "severity": "warn",
+          "message": "Hashtags on X are an AI tell and the company avoids them. Remove it unless it is an event's own tag."
+        },
+        {
+          "id": "bullet-list-on-x",
+          "pattern": "(?m)(?:^[ \\t]*(?:[-•*→]|\\u2705|\\u2714\\ufe0f?|\\u2713)[ \\t]+\\S[^\\n]*(?:\\n+|\\Z)){3}",
+          "flags": "",
+          "severity": "warn",
+          "message": "Three or more bullets reads like a LinkedIn post. Keep the list only if the list is the point."
+        },
+        {
+          "id": "markdown-in-post",
+          "pattern": "(?m)^#{1,6}\\s+\\S|\\*\\*[^*\\n]+\\*\\*|\\[[^\\]\\n]+\\]\\(https?://",
+          "flags": "",
+          "severity": "warn",
+          "message": "Markdown is an AI tell and does not belong in a plain-text post. Remove the heading marks, bold marks or link syntax."
+        }
+      ]
+    },
+    "linkedin": {
+      "max_chars": 3000,
+      "rules": [
+        {
+          "id": "sentence-case",
+          "pattern": "\\A\\s*(?!neatlogs\\b)[a-z]+(?=[\\s,’'])",
+          "flags": "",
+          "severity": "warn",
+          "message": "The post starts in lowercase. The company style here is sentence case; only neatlogs stays lowercase. Ignore this if the author's own voice is lowercase."
+        },
+        {
+          "id": "vague-anecdote",
+          "pattern": "\\b(?:a|an|one)\\s+(?:founder|ceo|cto|customer|client|friend|engineer|developer)\\s+(?:recently\\s+|once\\s+|just\\s+)?(?:told|asked)\\s+me\\b",
+          "flags": "i",
+          "severity": "warn",
+          "message": "Vague story. Name the person and the event if it is real and cleared. If it is not in the request, remove it."
+        },
+        {
+          "id": "markdown-in-post",
+          "pattern": "(?m)^#{1,6}\\s+\\S|\\*\\*[^*\\n]+\\*\\*|\\[[^\\]\\n]+\\]\\(https?://",
+          "flags": "",
+          "severity": "warn",
+          "message": "Markdown is an AI tell and does not belong in a plain-text post. Remove the heading marks, bold marks or link syntax."
+        }
+      ]
+    },
+    "blog": {
+      "rules": [
+        {
+          "id": "sentence-case",
+          "pattern": "\\A\\s*(?!neatlogs\\b)[a-z]+(?=[\\s,’'])",
+          "flags": "",
+          "severity": "warn",
+          "message": "The article starts in lowercase. The company style here is sentence case; only neatlogs stays lowercase. Ignore this if the author's own voice is lowercase."
+        },
+        {
+          "id": "repeat-conclusion",
+          "pattern": "(?m)^\\s*(?:#{1,6}\\s*)?(?:in\\s+conclusion|in\\s+summary|to\\s+sum\\s+up|conclusion\\s*$)",
+          "flags": "i",
+          "severity": "warn",
+          "message": "A conclusion that repeats the introduction is an AI tell. End on the last useful point."
+        },
+        {
+          "id": "basic-definition-heading",
+          "pattern": "(?m)^#{1,6}\\s*what\\s+(?:is|are)\\s+(?:an?\\s+)?(?:ai\\s+agents?|agents?|llms?|large\\s+language\\s+models?)\\s*\\??\\s*$",
+          "flags": "i",
+          "severity": "warn",
+          "message": "Readers already know this. Cut the section."
+        }
+      ]
+    }
+  }
+}

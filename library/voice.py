@@ -1,0 +1,111 @@
+#!/usr/bin/env python3
+"""voice: print what is known about how one person writes, with real posts to copy the rhythm from.
+
+  voice show --platform x|linkedin [--topic "words"] [--kind orig|quote|reply] [--long] [-n 5]
+
+The person is the one who asked ($NEATCONTENT_PERSONA is their folder). Real samples carry the voice;
+the persona page and the measured stats are for the revise pass.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import sys
+from pathlib import Path
+
+STOP = set("about after again been being from have just like more most only over some such than that the their "
+           "them then there these they this very want what when where which while with would your into also "
+           "post write thread linkedin twitter make".split())
+NO_PERSONA = ("No personal voice is set up for this person. Write in the company voice: read voice.md in the "
+              "pack and follow it.")
+
+
+def words(text: str) -> set[str]:
+    return {w for w in re.findall(r"[a-z0-9']{4,}", text.lower()) if w not in STOP}
+
+
+def read_sample(path: Path) -> dict:
+    raw = path.read_text()
+    meta: dict = {"id": path.stem.split("-", 3)[-1]}
+    body = raw
+    if raw.startswith("---\n"):
+        head, _, body = raw[4:].partition("\n---\n")
+        for line in head.splitlines():
+            key, _, value = line.partition(":")
+            value = value.strip()
+            meta[key.strip()] = int(value) if re.fullmatch(r"-?\d+", value) else value
+    text, _, quoted = body.partition("\n\n[quoted post]\n")
+    meta["text"], meta["quoted"] = text.strip("\n"), quoted.strip()
+    return meta
+
+
+def samples(folder: Path, platform: str, kind: str = "orig") -> list[dict]:
+    out = [read_sample(p) for p in sorted((folder / "samples" / platform).glob("*.md"))]
+    return [s for s in out if s.get("kind", "orig") == kind]
+
+
+def pick(folder: Path, platform: str, topic: str = "", n: int = 5, kind: str = "orig", long: bool = False) -> list[dict]:
+    """Up to two posts closest to the topic, then the best-liked of the rest. Long form picks long posts."""
+    pool = samples(folder, platform, kind)
+    if long:
+        pool = [s for s in pool if s.get("words", 0) >= 80] or pool
+    want = words(topic)
+    scored = sorted(pool, key=lambda s: (-len(want & words(s["text"])), -s.get("likes", 0)))
+    close = [s for s in scored if want & words(s["text"])][:2] if want else []
+    rest = sorted((s for s in pool if s not in close), key=lambda s: -s.get("likes", 0))
+    return (close + rest)[:n]
+
+
+def show(folder: Path, platform: str, topic: str = "", n: int = 5, kind: str = "orig", long: bool = False) -> str:
+    if not (folder / "profile.json").exists():
+        return NO_PERSONA
+    profile = json.loads((folder / "profile.json").read_text())
+    out = [f"# How {profile.get('name', 'this person')} writes on {platform}",
+           f"Status: {profile.get('status', 'provisional')}. Source: {profile.get('source', 'unknown')}."]
+    for name, title in (("rules.md", "Rules they confirmed (never break these)"), ("persona.md", "Habits")):
+        path = folder / name
+        if path.exists() and path.read_text().strip():
+            out += [f"\n## {title}", path.read_text().strip()]
+    try:
+        stats = json.loads((folder / "stats.json").read_text()).get(platform, {}).get(kind)
+    except (OSError, ValueError):
+        stats = None
+    if stats:
+        out += [f"\n## Measured on their real {platform} posts ({kind})",
+                ", ".join(f"{k.replace('_pct', ' %').replace('_', ' ')}: {v}" for k, v in stats.items())]
+    picked = pick(folder, platform, topic, n, kind, long)
+    if picked:
+        out.append(f"\n## {len(picked)} real posts (verbatim; copy the rhythm, length and punctuation, never the words)")
+        for s in picked:
+            out.append(f"\n--- {s.get('date', '')} · {s.get('words', '?')} words · {s.get('likes', 0)} likes")
+            if s["quoted"]:
+                out.append(f"[replying to or quoting: {s['quoted'][:200]}]")
+            out.append(s["text"])
+    else:
+        out.append(f"\nNo real {platform} posts are saved for them. Use the habits above and the company voice.")
+    pairs = sorted((folder / "contrast" / platform).glob("*.md"))[-3:]
+    if pairs:
+        out.append("\n## Where a machine draft missed their voice (learn from the difference)")
+        out += [p.read_text().strip() for p in pairs]
+    return "\n".join(out)
+
+
+def main(argv) -> int:
+    parser = argparse.ArgumentParser(prog="voice")
+    sub = parser.add_subparsers(dest="action", required=True)
+    one = sub.add_parser("show")
+    one.add_argument("--platform", required=True)
+    one.add_argument("--topic", default="")
+    one.add_argument("--kind", default="orig")
+    one.add_argument("--long", action="store_true")
+    one.add_argument("-n", type=int, default=5)
+    args = parser.parse_args(argv)
+    persona = os.environ.get("NEATCONTENT_PERSONA", "")
+    print(show(Path(persona), args.platform, args.topic, args.n, args.kind, args.long) if persona else NO_PERSONA)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

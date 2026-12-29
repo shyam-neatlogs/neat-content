@@ -99,12 +99,20 @@ QUIET = ("This message did not mention you; it is a reply in a thread you are pa
 NOREPLY = "NOREPLY"
 
 
+def persona_dir(home: Path, user: str) -> Path | None:
+    """The asker's voice folder, when one has been built for them. Keyed by Slack user ID."""
+    folder = Path(home) / "personas" / safe(user)
+    return folder if user and (folder / "profile.json").exists() else None
+
+
 def build_prompt(ask: str, run: int, context: str = "", quiet: bool = False, requester: str = "",
-                 user: str = "") -> str:
+                 user: str = "", persona: Path | None = None) -> str:
     thread = (f"The Slack thread so far (oldest first; read it all, it is part of the request):\n\n{context}\n\n"
               if context else "")
-    who = (f"Asked by: {requester or user} (Slack ID {user}). Write for this person, in their voice when "
-           f"one is set up for them, otherwise in the company voice.\n\n" if user or requester else "")
+    voice = (f"A personal voice is set up for them in {persona}: load it with the voice command before "
+             "you write, and write as them." if persona else
+             "No personal voice is set up for them, so write in the company voice from the pack.")
+    who = f"Asked by: {requester or user} (Slack ID {user}). {voice}\n\n" if user or requester else ""
     return (
         thread + f"The request to act on now:\n\n{ask}\n\n" + who + (QUIET if quiet else "") +
         "First decide what this message needs. If it is a greeting, a question or chat, just answer it "
@@ -146,11 +154,15 @@ def command(prompt: str, session: str | None, folder: Path, extra_dirs: tuple = 
     return cmd
 
 
-def agent_env(job: Job, ask: str, progress: Path | None) -> dict:
+def agent_env(job: Job, ask: str, progress: Path | None, persona: Path | None = None) -> dict:
     """The environment Claude runs in: ours, minus anything that looks like a secret."""
     env = {k: v for k, v in os.environ.items() if KEEP_NAME.match(k) or not SECRET_NAME.search(k)}
     env.update(NEATCONTENT_CHANNEL=job.channel, NEATCONTENT_THREAD=job.thread, NEATCONTENT_USER=job.user,
                NEATCONTENT_ASK=ask[:500], PATH=str(BIN) + os.pathsep + env.get("PATH", ""))
+    env["NEATCONTENT_PACK"] = str(PACK)
+    env.pop("NEATCONTENT_PERSONA", None)
+    if persona:
+        env["NEATCONTENT_PERSONA"] = str(persona)
     if progress:
         env["NEATCONTENT_PROGRESS"] = str(progress)
     return env
@@ -185,9 +197,11 @@ def run_job(job: Job, home: Path = HOME, runner=subprocess.run, context: str = "
         if not ask:
             result.reply = "Tell me what to write after the mention, for example: write an X post about replay."
             return result
-        prompt = build_prompt(ask, run, context, job.quiet, job.user_name, job.user)
-        proc = runner(command(prompt, session, folder), cwd=folder, capture_output=True, text=True,
-                      timeout=TIMEOUT, stdin=subprocess.DEVNULL, env=agent_env(job, ask, progress))
+        persona = persona_dir(home, job.user)
+        prompt = build_prompt(ask, run, context, job.quiet, job.user_name, job.user, persona)
+        proc = runner(command(prompt, session, folder, (persona,) if persona else ()), cwd=folder,
+                      capture_output=True, text=True, timeout=TIMEOUT, stdin=subprocess.DEVNULL,
+                      env=agent_env(job, ask, progress, persona))
         data = parse(proc.stdout)
         result.debug = {"exit_code": proc.returncode, "run": run, "folder": str(folder), "resumed": bool(session),
                         "stderr_tail": (proc.stderr or "")[-3000:], "timeout_s": TIMEOUT, "max_turns": MAX_TURNS,

@@ -116,6 +116,23 @@ class ContentTests(unittest.TestCase):
         self.assertIn("require_step.py", hook["hooks"][0]["command"])
         self.assertIn(str(jobs.PACK), cmd[cmd.index("--add-dir") + 1:])
 
+    def test_a_person_with_a_voice_folder_gets_it(self):
+        persona = self.home / "personas" / "U1"
+        persona.mkdir(parents=True)
+        (persona / "profile.json").write_text('{"name": "Asha"}')
+        runner = fake_claude()
+        bot = app.Bot(FakeSlack(), self.home, runner)
+        self.run_one(bot)
+        self.run_one(bot, user="U2", ts="100.2", thread_ts="100.1")
+        mine, other = runner.seen
+        self.assertEqual(mine["env"]["NEATCONTENT_PERSONA"], str(persona))
+        self.assertIn(str(persona), mine["cmd"][mine["cmd"].index("--add-dir") + 1:])
+        self.assertIn("personal voice is set up", prompt_of(mine))
+        self.assertNotIn("NEATCONTENT_PERSONA", other["env"])  # no folder: company voice, never someone else's
+        self.assertNotIn(str(persona), other["cmd"])
+        self.assertIn("company voice", prompt_of(other))
+        self.assertEqual(mine["env"]["NEATCONTENT_PACK"], str(jobs.PACK))
+
     def test_step_is_on_the_path(self):
         runner = fake_claude()
         bot = app.Bot(FakeSlack(), self.home, runner)
