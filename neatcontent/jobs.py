@@ -17,6 +17,8 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from . import hear
+
 ROOT = Path(__file__).resolve().parents[1]  # the repo on a laptop, /opt/neatcontent on the server
 HOME = Path(os.environ.get("NEATCONTENT_HOME", str(Path.home() / "neatcontent")))
 SKILL = Path(os.environ.get("NEATCONTENT_SKILL", str(ROOT / "skill" / "neat-content" / "SKILL.md")))
@@ -318,9 +320,11 @@ def run_job(job: Job, home: Path = HOME, runner=subprocess.run, context: str = "
         persona = persona_dir(home, job.user)
         prompt = build_prompt(ask, run, context, job.quiet, job.user_name, job.user, persona)
         film = FILM_ASK.search(ask) or any((folder / "out").glob("*/film.json"))
-        proc = runner(command(prompt, session, folder, (persona,) if persona else (), home, FILM_MODEL if film else ""), cwd=folder,
-                      capture_output=True, text=True, timeout=TIMEOUT, stdin=subprocess.DEVNULL,
-                      env=agent_env(job, ask, progress, persona))
+        cmd, env = command(prompt, session, folder, (persona,) if persona else (), home, FILM_MODEL if film else ""), agent_env(job, ask, progress, persona)
+        if runner is subprocess.run and progress:
+            proc = hear.run(cmd, hear.Ear(progress, job.quiet, bool(film)), folder, env, TIMEOUT)
+        else:
+            proc = runner(cmd, cwd=folder, capture_output=True, text=True, timeout=TIMEOUT, stdin=subprocess.DEVNULL, env=env)
         data = parse(proc.stdout)
         result.debug = {"exit_code": proc.returncode, "run": run, "folder": str(folder), "resumed": bool(session),
                         "stderr_tail": (proc.stderr or "")[-3000:], "timeout_s": TIMEOUT, "max_turns": MAX_TURNS,

@@ -12,6 +12,8 @@ import logging
 import os
 import re
 import subprocess
+import tempfile
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -19,6 +21,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from . import jobs
+from .live import DONE, FAILED, NOW, Watch
 
 log = logging.getLogger("neatcontent.filmkit")
 
@@ -160,36 +163,59 @@ def picture(plan: dict, shot: dict, folder: Path, thread: Path, cast: Path | Non
     body = {"model_id": PICTURE, "prompt": prompt, "aspect_ratio": plan["ratio"], "resolution": "2K"}
     if cast and not out.exists():
         body["images"] = [inline(cast)]
-    return twice(lambda: fetch("flows/image", body, out))
+    return fetch("flows/image", body, out)
 
 
-def gather(work, items: list, show, step: int, workers: int = 8) -> dict:
-    """Do all at once; the result of each, or None when it failed."""
-    done, out = 0, {}
-    with ThreadPoolExecutor(workers) as pool:
-        futures = {i: pool.submit(work, i) for i in items}
-        for i, f in futures.items():
+def gather(work, items: list, watch: Watch, label, tool: str, workers: int = 8) -> dict:
+    """Do all at once, each at most twice; the result of each, or None when it failed. Says what happens as it happens."""
+    for i in items:
+        watch.part(i, label(i))
+
+    def one(i):
+        head = label(i).split("  ")[0]
+        watch.part(i, label(i), NOW)
+        watch.log(f"{head}: sent to {tool}")
+        begun = time.monotonic()
+        for attempt in (1, 2):
             try:
-                out[i] = f.result()
-            except Exception as error:
-                log.warning("part %s failed: %s", i, str(error)[:300])
-                out[i] = None
-            done += 1
-            show(step, f"{done} of {len(items)}")
-    return out
+                out = work(i)
+                took = time.monotonic() - begun
+                watch.part(i, label(i), DONE)
+                watch.log(f"{head}: ready" + (f" after {took:.0f} s" if took >= 1 else ", kept from before"))
+                return out
+            except Exception as error:  # models refuse now and then for no reason that lasts
+                log.warning("part %s, try %s: %s", i, attempt, str(error)[:300])
+                if attempt == 1:
+                    watch.part(i, label(i), NOW, "second try")
+                    watch.log(f"{head}: {tool} said no, trying again")
+                    time.sleep(3)
+        watch.part(i, label(i), FAILED, "did not work")
+        return None
+
+    with ThreadPoolExecutor(workers) as pool:
+        return dict(zip(items, pool.map(one, items)))
 
 
-def draw(plan: dict, folder: Path, thread: Path, show) -> list[int]:
-    """All pictures of the plan. Returns the numbers of shots that could not be drawn."""
-    show(0)
+def short(shot: dict) -> str:
+    """A shot in one line: its time and the start of what we see."""
+    see = shot["see"] if len(shot["see"]) <= 62 else shot["see"][:62].rsplit(" ", 1)[0] + "\u2026"
+    return f"{shot['from']:g}\u2013{shot['to']:g} s  {see}"
+
+
+def draw(plan: dict, folder: Path, thread: Path, watch: Watch, first: int = 0) -> list[int]:
+    """All pictures of the plan, as steps `first` and `first + 1`. Returns the numbers of shots that could not be drawn."""
+    watch.step(first)
+    watch.log(f"Characters: {', '.join(c['name'] for c in plan['cast'])} sent to the picture model ({PICTURE})" if plan["cast"] else "No characters to draw")
     try:
         cast = cast_picture(plan, folder)
     except Exception as error:
         raise Trouble("The picture model refused the characters. Change how they look and I'll try again.") from error
-    show(1, f"0 of {len(plan['shots'])}")
-    made = gather(lambda i: picture(plan, plan["shots"][i], folder, thread, cast), list(range(len(plan["shots"]))), show, 1)
-    (folder / "pictures.json").write_text(json.dumps({plan["shots"][i]["n"]: str(p) for i, p in made.items() if p}))
-    return [plan["shots"][i]["n"] for i, p in made.items() if not p]
+    watch.log("Characters: ready, every shot copies their faces and clothes")
+    watch.step(first + 1)
+    shots = plan["shots"]
+    made = gather(lambda i: picture(plan, shots[i], folder, thread, cast), list(range(len(shots))), watch, lambda i: short(shots[i]), f"the picture model ({PICTURE})")
+    (folder / "pictures.json").write_text(json.dumps({shots[i]["n"]: str(p) for i, p in made.items() if p}))
+    return [shots[i]["n"] for i, p in made.items() if not p]
 
 
 # ---- storyboard ----------------------------------------------------------------------------------
@@ -306,13 +332,13 @@ def moving(plan: dict, shot: dict, still: Path, voice: Path | None, folder: Path
         return None
     if shot["kind"] == "talk" and voice:
         out = place(folder, "clips", name("talk", still.name, voice.name), ".mp4")
-        return twice(lambda: fetch("flows/video", {"model_id": TALK, "image": inline(still), "audio": inline(voice)}, out))
+        return fetch("flows/video", {"model_id": TALK, "image": inline(still), "audio": inline(voice)}, out)
     secs = 4 if shot["seconds"] <= 3.8 else 6 if shot["seconds"] <= 5.8 else 8
     prompt = (f"{shot['see']} {shot['camera']}. The movement starts at once and something clearly changes. {plan['style']}. Faces, clothes and room stay "
               f"exactly as in the first frame. No writing or captions appear.")
     out = place(folder, "clips", name("move", still.name, prompt, secs), ".mp4")
-    return twice(lambda: fetch("flows/video", {"model_id": MOVE, "prompt": prompt, "aspect_ratio": plan["ratio"], "duration_secs": secs,
-                                             "resolution": "1080p", "generate_audio": False, "start_frame": inline(still)}, out))
+    return fetch("flows/video", {"model_id": MOVE, "prompt": prompt, "aspect_ratio": plan["ratio"], "duration_secs": secs,
+                                 "resolution": "1080p", "generate_audio": False, "start_frame": inline(still)}, out)
 
 
 def sound(text: str, seconds: float, folder: Path, music: bool = False) -> Path:
@@ -369,7 +395,7 @@ Format: Layer,Start,End,Style,Name,MarginL,MarginR,MarginV,Effect,Text
 """ + "\n".join(ev) + "\n"
 
 
-def join(plan: dict, shots: list[dict], music: Path | None, folder: Path, out: Path, codec: str = "") -> Path:
+def join(plan: dict, shots: list[dict], music: Path | None, folder: Path, out: Path, codec: str = "", watch: Watch = Watch()) -> Path:
     """Shots cut hard on their first word, voices on top, music that ducks under them, loudness for the web."""
     w, h = (1080, 1920) if plan["ratio"] == "9:16" else (1920, 1080)
     total = sum(s["dur"] for s in shots)
@@ -425,10 +451,36 @@ def join(plan: dict, shots: list[dict], music: Path | None, folder: Path, out: P
     cmd += ["-filter_complex", ";".join(graph), "-map", "[v]", "-map", "[a]", "-t", f"{total:.3f}", "-c:v", video, "-b:v", str(rate), "-maxrate", str(rate),
             "-bufsize", str(rate * 2), *(["-preset", "veryfast"] if video == "libx264" else []), "-pix_fmt", "yuv420p", "-color_range", "tv",
             "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709", "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", str(out)]
-    done = subprocess.run(cmd, capture_output=True, text=True, timeout=1500)
-    if done.returncode:
-        raise RuntimeError("join failed: " + done.stderr[-1500:])
-    return louder(out)
+    encode(cmd, total, watch, n)
+    watch.part("sound", "Sound level", NOW)
+    watch.log("Sound: measuring the whole film and lifting it to the level the web expects")
+    louder(out)
+    watch.part("sound", "Sound level", DONE)
+    return out
+
+
+def encode(cmd: list[str], total: float, watch: Watch, shots: int) -> None:
+    """Run the join and say how far it is."""
+    label = f"Joining {shots} shots, voices, music and captions"
+    watch.part("join", label, NOW, "0%")
+    watch.log(f"ffmpeg: {label.lower()}, {total:.0f} s of film")
+    with tempfile.TemporaryFile("w+") as errors:
+        proc = subprocess.Popen(cmd[:-1] + ["-progress", "pipe:1", "-nostats", cmd[-1]], stdout=subprocess.PIPE, stderr=errors, text=True)
+        stop = threading.Timer(1500, proc.kill)
+        stop.start()
+        try:
+            for line in proc.stdout:
+                found = re.match(r"out_time_us=(\d+)", line)
+                if found:
+                    watch.part("join", label, NOW, f"{min(int(found[1]) / 1e4 / total, 100):.0f}%")
+            code = proc.wait()
+        finally:
+            stop.cancel()
+            proc.stdout.close()
+        if code:
+            errors.seek(0)
+            raise RuntimeError("join failed: " + errors.read()[-1500:])
+    watch.part("join", label, DONE)
 
 
 def louder(film: Path, goal: float = -14.0) -> Path:
@@ -470,40 +522,45 @@ def timeline(plan: dict, parts: dict) -> list[dict]:
     return shots
 
 
-def make(plan: dict, folder: Path, thread: Path, voices: dict, number: int, show) -> tuple[Path, list[int]]:
+STEPS = ["Characters", "Pictures", "Voices", "Moving shots", "Music and sounds", "Putting it together"]
+
+
+def make(plan: dict, folder: Path, thread: Path, voices: dict, number: int, watch: Watch) -> tuple[Path, list[int]]:
     """The whole film. Returns it, and the shots that had to stay still pictures."""
-    lost = draw(plan, folder, thread, lambda step, note="": show(0, note))
+    lost = draw(plan, folder, thread, watch)
     if lost:
         raise Trouble(f"I couldn't draw shot {', '.join(map(str, lost))}. Change what happens there, or press Make the film to try again.")
     stills = {int(k): Path(v) for k, v in json.loads((folder / "pictures.json").read_text()).items()}
     cast = {c["name"]: c for c in plan["cast"]}
     fallback = next(iter(voices.values()), None)
-    talking = [s for s in plan["shots"] if s["line"]]
+    kinds = {s["n"]: s for s in plan["shots"]}
+    talking = [s["n"] for s in plan["shots"] if s["line"]]
     if talking and not fallback:
         raise Trouble("No voice is set up yet, so I can't make a film where people speak.")
-    show(1)
 
     def say(n: int):
-        s = plan["shots"][n - 1]
+        s = kinds[n]
         voice = voices.get((cast.get(s["who"]) or {}).get("voice", "")) or fallback
-        return twice(lambda: speak(s["line"], s["how"], voice["voice_id"], folder))
+        return speak(s["line"], s["how"], voice["voice_id"], folder)
 
-    lines = gather(say, [s["n"] for s in talking], show, 1, workers=3)
+    watch.step(2)
+    lines = gather(say, talking, watch, lambda n: f"{kinds[n]['who'] or 'Voice'}  \u201c{kinds[n]['line']}\u201d", f"the voice model ({SPEECH})", workers=3)
     if any(v is None for v in lines.values()):
         raise Trouble("The voices didn't answer. Press Make the film to try again: the pictures are kept.")
-    show(2)
-    kinds = {s["n"]: s for s in plan["shots"]}
-    clips = gather(lambda n: moving(plan, kinds[n], stills[n], lines[n][0] if n in lines else None, folder), list(kinds), show, 2, workers=10)
-    show(3)
+    watch.step(3)
+    clips = gather(lambda n: moving(plan, kinds[n], stills[n], lines[n][0] if n in lines else None, folder), list(kinds), watch,
+                   lambda n: short(kinds[n]), "the video model", workers=10)
+    watch.step(4)
     parts = {n: {"still": stills[n], "clip": clips[n], **({"voice": lines[n][0], "words": lines[n][1]} if n in lines else {})} for n in kinds}
     shots = timeline(plan, parts)
     total = sum(s["dur"] for s in shots)
     wanted = [i for i, s in enumerate(shots) if s["sound"]]
-    effects = gather(lambda i: twice(lambda: sound(shots[i]["sound"], shots[i]["dur"], folder)) if i >= 0
-                     else twice(lambda: sound(plan["music"] + f". Instrumental film score, {round(total)} seconds, starts at once.", total, folder, True)),
-                     wanted + ([-1] if plan["music"] else []), show, 3, workers=4)
+    score = plan["music"] + f". Instrumental film score, {round(total)} seconds, starts at once."
+    effects = gather(lambda i: sound(shots[i]["sound"], shots[i]["dur"], folder) if i >= 0 else sound(score, total, folder, True),
+                     wanted + ([-1] if plan["music"] else []), watch, lambda i: f"Sound  {shots[i]['sound']}" if i >= 0 else f"Music  {plan['music']}",
+                     "the sound model", workers=4)
     for i in wanted:
         shots[i]["effect"] = effects[i]
-    show(4)
-    film = join(plan, shots, effects.get(-1), folder, folder / f"film-{number}.mp4")
+    watch.step(5)
+    film = join(plan, shots, effects.get(-1), folder, folder / f"film-{number}.mp4", watch=watch)
     return film, [n for n, c in clips.items() if c is None and kinds[n]["kind"] != "screen"]

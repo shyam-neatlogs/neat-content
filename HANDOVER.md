@@ -28,7 +28,7 @@ Contents: 1 Start here · 2 Status · 3 What to do next · 4 What you can do fro
        git clone -b build/hackathon https://github.com/shyam-neatlogs/neat-content.git ~/neat-content/bot
        cd ~/neat-content/bot
        python3.12 -m venv .venv && .venv/bin/pip install -r requirements.txt
-       .venv/bin/python -B -m unittest discover -s tests -t . -q      # expect: Ran 184 tests, OK
+       .venv/bin/python -B -m unittest discover -s tests -t . -q      # expect: Ran 192 tests, OK
        .venv/bin/python scripts/check_sandbox.py                      # expect: 8 PASS lines; costs a few cents
        NEATCONTENT_MODEL=sonnet .venv/bin/python scripts/ask.py --user UTEST0001 --name "Test" --thread t1 \
          "write an X post: our bot now drafts posts in slack. one version, no options"
@@ -51,11 +51,11 @@ Contents: 1 Start here · 2 Status · 3 What to do next · 4 What you can do fro
 | MCP server | Built, same machine only | Used from a real Claude Code client on Shyam's Mac |
 | Blind test | Sheet ready | **Ajay's picks not collected, so there is no result yet** |
 | Server (Agent 37) | Running the bot | Claude signed in, checks passed, connected over Socket Mode |
-| Teach it my voice (from the person's own posts) | Built, **not on the server yet** | Shyam's folder made from 19 real posts, $0.035 |
-| Films: plan, storyboard, film | Built, **not on the server yet** | One 36 s film made through the same code on Shyam's Mac: plan 53 s and $0.27, film 4 min 28 s |
+| Teach it my voice (from the person's own posts) | On the server since 29 Dec, not yet tried in Slack | Shyam's folder made from 19 real posts, $0.035 |
+| Films: plan, storyboard, film | Working in real Slack since 29 Dec: plan 35 s, storyboard 70 s, a 15 s film 2 min | One 36 s film made through the same code on Shyam's Mac: plan 53 s and $0.27, film 4 min 28 s |
 | Interview, analytics, improver, recommender, PR demo plugin | **Not built** | Later phases in the spec |
 
-Tests: 184 pass on a Mac (29 Dec, evening). On the server 138 pass and 1 file is skipped (`test_deploy`, which needs the repo).
+Tests: 192 pass on a Mac (29 Dec, evening). On the server 169 pass and 1 file is skipped (`test_deploy`, which needs the repo).
 
 ## 3. What to do next, in order
 
@@ -168,7 +168,7 @@ Good enough for the demo: `scripts/mcp_console.py` on a laptop.
 
 ### Task 6. Video (Shyam)
 
-Built (see `film.py` in section 6), not on the server. To turn it on there: put `ELEVENLABS_API_KEY` in the secrets file, build
+Built and live (see `film.py` in section 6). How it was turned on: put `ELEVENLABS_API_KEY` in the secrets file, build
 and update as in section 8, run `agent37.py slack tszdleuxg2 --yes SLACK` (this also opens the three media hosts), copy `voices.json`
 to the server's data folder, then run `check`. The rule stays: only the real neatlogs UI, as a screenshot the person attached,
 never redrawn by a model. The film maker runs outside the locked-down writer, which only saves `film.json`, so the hook did not change.
@@ -270,6 +270,10 @@ second by second: what we see, who says what, the words on screen, the sound. Th
 types a change or presses Make the film. Films run in their own queue, so drafts do not wait. Pictures, voices and shots are
 kept by content, so a change pays only for what changed. Check: `test_film`.
 Needs `ELEVENLABS_API_KEY` and `NEATCONTENT_HOME/voices.json` (the team's voices, each with that person's agreement; never in git).
+
+**`live.py`, `hear.py`: live progress.** `live.py` is the one message a film job keeps redrawing: a clock, every shot, and a short log
+of what each model is doing. `hear.py` listens to a writing run and notes what it reads and each shot of a film plan as it is
+written; it never shows thinking, tool input or output. Check: `test_live`.
 
 **`tracing.py`: sends each job to neatlogs as a trace.** Runs only when `NEATLOGS_API_KEY` and
 `NEATLOGS_ENDPOINT` are both set. **Off everywhere today.** Check: `test_tracing`.
@@ -380,8 +384,8 @@ Main settings (environment): `NEATCONTENT_HOME`, `NEATCONTENT_MODEL` (use `sonne
 | | |
 |---|---|
 | Where | Agent 37, machine `tszdleuxg2`, named `neat-content`. 2 vCPU, 4 GB, 12 GB, always on, about $5 a month |
-| Image | `neat-content@3`, built from commit `f4fae83`. **Never move to revision 2: it is older code** |
-| Network | Out to Slack and Claude hosts only. No public port |
+| Image | `neat-content@5` or later. **Never move to revision 2: it is older code** |
+| Network | Out to Slack, Claude, ElevenLabs, its file storage and Firecrawl only. No public port |
 | Claude | Signed in on a Team plan |
 | On it | Ajay's voice folder, a passing sandbox check, the Slack tokens |
 | Now | `boot/start.sh` keeps the listener running. A healthy log ends with `Bolt app is running!` |

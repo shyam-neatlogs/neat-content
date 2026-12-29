@@ -14,11 +14,10 @@ import logging
 import math
 import os
 import re
-import threading
 import time
 from pathlib import Path
 
-from . import feedback, filmkit, jobs, slackui
+from . import feedback, filmkit, jobs, live, slackui
 
 log = logging.getLogger("neatcontent.film")
 
@@ -181,28 +180,6 @@ def queue(bot, kind: str, user: str, channel: str, thread: str, number: int, tea
     return ahead
 
 
-class Progress:
-    """One message in the thread that says which step the film is on."""
-
-    def __init__(self, bot, job: jobs.Job, title: str, steps: list[str]):
-        self.bot, self.job, self.title, self.steps = bot, job, title, steps
-        self.at, self.note, self.ts, self.lock = -1, "", "", threading.Lock()
-
-    def show(self, step: int, note: str = "") -> None:
-        with self.lock:
-            self.at, self.note = step, note
-            lines = [f":white_check_mark: {s}" if i < step else f":hourglass_flowing_sand: {s}{'  ' + note if note else ''}" if i == step
-                     else f":white_small_square: {s}" for i, s in enumerate(self.steps)]
-            blocks = [{"type": "section", "text": {"type": "mrkdwn", "text": f"*{escape(self.title)}*\n" + "\n".join(lines)}}]
-            try:
-                if self.ts:
-                    self.bot.client.chat_update(channel=self.job.channel, ts=self.ts, text=self.title, blocks=blocks)
-                else:
-                    self.ts = self.bot.client.chat_postMessage(channel=self.job.channel, thread_ts=self.job.thread, text=self.title, blocks=blocks)["ts"]
-            except Exception as error:
-                log.warning("progress not shown: %s", slackui._err(error))
-
-
 def newest(folder: Path) -> int:
     return max((int(p.stem.split("-")[1]) for p in folder.glob("plan-*.json") if p.stem.split("-")[1].isdigit()), default=0)
 
@@ -211,17 +188,19 @@ def work(bot, job: jobs.Job) -> None:
     """One job from the film line: draw the storyboard, or make the film."""
     folder, number = folder_of(bot.home, job), int(json.loads(job.text)["plan"])
     say = lambda text, blocks=None: bot.client.chat_postMessage(channel=job.channel, thread_ts=job.thread, text=text, **({"blocks": blocks} if blocks else {}))
-    started = time.monotonic()
+    started, watch = time.monotonic(), None
     try:
         plan = json.loads((folder / f"plan-{number}.json").read_text())
         value = feedback.draft_value(job.user, f"film:{number}")
         if job.kind == "draw":
             if newest(folder) != number or (folder / f"film-{number}.asked").exists():
                 return  # changed again, or already approved: the film run draws what it needs
-            progress = Progress(bot, job, "Drawing the storyboard", ["The characters", "One picture per shot"])
-            missing = filmkit.draw(plan, folder, jobs.thread_dir(job, bot.home), progress.show)
+            watch = live.Message(bot.client, job.channel, job.thread, "Drawing the storyboard", ["Characters", "One picture per shot", "Laying them out in order"])
+            missing = filmkit.draw(plan, folder, jobs.thread_dir(job, bot.home), watch)
+            watch.step(2)
             sheets = filmkit.storyboard(plan, folder, number)
-            progress.show(2)
+            watch.step(3)
+            watch.finish("Storyboard drawn")
             bot.client.files_upload_v2(channel=job.channel, thread_ts=job.thread, file_uploads=[
                 {"file": str(p), "filename": f"storyboard-{i}.png", "title": f"{plan['title']}, storyboard {i}"} for i, p in enumerate(sheets, 1)])
             if newest(folder) == number and not (folder / f"film-{number}.asked").exists():
@@ -229,9 +208,10 @@ def work(bot, job: jobs.Job) -> None:
                 text = f"This is how it will look.{note} Happy with it?"
                 say(text, [{"type": "section", "text": {"type": "plain_text", "text": text}}, buttons(value)])
             return
-        progress = Progress(bot, job, "Making the film", ["Pictures", "Voices", "Moving shots", "Music and sounds", "Putting it together"])
-        film, stills = filmkit.make(plan, folder, jobs.thread_dir(job, bot.home), voices(bot.home), number, progress.show)
-        progress.show(5)
+        watch = live.Message(bot.client, job.channel, job.thread, f"Making \u201c{plan['title']}\u201d", filmkit.STEPS)
+        film, stills = filmkit.make(plan, folder, jobs.thread_dir(job, bot.home), voices(bot.home), number, watch)
+        watch.step(len(filmkit.STEPS))
+        watch.finish("Film made")
         minutes = max(1, round((time.monotonic() - started) / 60))
         bot.client.files_upload_v2(channel=job.channel, thread_ts=job.thread, file_uploads=[{"file": str(film), "filename": f"{jobs.safe(plan['title'].replace(' ', '-').lower())}.mp4", "title": plan["title"]}])
         text = f"Here's the film. It took {minutes} minute{'s' if minutes > 1 else ''}."
@@ -246,6 +226,8 @@ def work(bot, job: jobs.Job) -> None:
         log.exception("film failed")
         say("The film stopped before it was finished. Press Make the film again: finished parts are kept.")
     finally:
+        if watch and not watch.over.is_set():
+            watch.finish()
         (folder / f"film-{number}.asked").unlink(missing_ok=True) if job.kind == "film" else None
         bot.forget(job)
 
