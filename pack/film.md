@@ -124,7 +124,7 @@ Only this kind has a brief at the top of the file:
 How it is told:
 1. Start on the consequence. In the first two lines we see what went wrong. No logo, no greeting.
 2. Only `screen`, `card` and `end` shots, all with a straight `cut`. No `talk`, no `action`, no `cursor`. `music` is one line:
-   calm, modern, a steady pulse, no drop. Leave it empty only when they ask for no music or no sound at all.
+   calm, modern, a steady pulse, no drop, led by something bright (plucks, bells, a clean guitar): phones do not play low piano and pads. Leave it empty only when they ask for no music or no sound at all.
 3. Every screen has a short `label` ("10 hidden cases") and a `headline` with one point ("0 to 6 passed", under 24 characters is best). The proof
    sits beside them. The camera opens on the page around your `look` and moves in to it, so give one tight `look` a shot, or two when it should move
    again. Two shots in a row on the same page are one camera move, so put them next to each other. Keep the same `look` when the
