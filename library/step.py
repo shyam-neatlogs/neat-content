@@ -93,20 +93,22 @@ def main(argv):
     intents, cmd = parse(argv)
     n = int(time.time() * 1000)
     tool = tool_of(cmd).strip()[:40]
-    record({"id": n, "event": "start", "tool": tool, **intents})
-    start = time.monotonic()
-    proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    start, proc = time.monotonic(), None
 
     def stopped(signum, frame):
         # Killed from outside (e.g. a tool timeout): stop the command and still record the end,
         # so Slack never shows this call as running forever.
-        proc.kill()
+        if proc:
+            proc.kill()
         record({"id": n, "event": "done", "tool": tool, "code": 128 + signum,
                 "ms": int((time.monotonic() - start) * 1000), "note": "stopped", **intents})
         sys.exit(128 + signum)
 
     for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
         signal.signal(sig, stopped)
+    # Only now: a kill right after "start" must find somebody who records the end.
+    record({"id": n, "event": "start", "tool": tool, **intents})
+    proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
     output, _ = proc.communicate()
     sys.stdout.write(output)
     sys.stdout.flush()
