@@ -53,8 +53,8 @@ you assumed. Never paste the scenes into your message.
   profile photo and speak with their own voice. Leave `looks` out. Everybody else is invented and never looks like, or is named
   after, a real person.
 - `role` is shown once under their name when they first talk. Give it only when the thread says it.
-- The list: `shyam` (messy hair, headphones), `abhinav` (curly hair, black sunglasses), `aadarsh`, `akshay`, `vasudha`.
-- Voices: the same keys. Give the asker's own voice the main part. Different characters get different voices.
+- The list: `shyam` (messy hair, big headphones), `abhinav` (curly hair, black sunglasses). Nobody else yet.
+- Voices we may use: `shyam`, `abhinav`, `aadarsh`, `akshay`, `vasudha`. Give the asker's own voice the main part. Different characters get different voices.
 
 ## Real product screens
 - `"kind": "screen"` shows a real screen and nothing else may show the product. `file` is `inputs/<name>` for a picture or a
