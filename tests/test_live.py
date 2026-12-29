@@ -39,6 +39,19 @@ def delta(tool, given, cut=7):
 
 
 class Live(unittest.TestCase):
+    def test_a_step_with_nothing_to_do_is_not_ticked_off_and_nothing_is_folded(self):
+        watch = live.Message(Client(), "C", "1", "Making", filmkit.STEPS, every=60)
+        for n in range(6):  # a film of real screens: nobody drawn, nobody speaks
+            watch.step(n)
+        shown = watch.blocks()
+        self.assertNotIn("Voices", text(shown))
+        self.assertNotIn("Characters", text(shown))
+        self.assertIn("Editor", text(shown))
+        self.assertTrue(shown[0]["expand"])
+        watch.log("Judge: sent back " + "one long reason " * 30)
+        self.assertTrue(text(watch.blocks()).endswith("reason…") or text(watch.blocks()).endswith("long…") or text(watch.blocks()).endswith("one…"))
+        watch.finish("done")
+
     def test_a_later_shot_counts_while_the_first_is_still_drawn(self):
         client = Client()
         watch = live.Message(client, "C", "1", "Drawing", ["Pictures"], every=60)

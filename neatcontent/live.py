@@ -14,6 +14,7 @@ seconds, so the clock moves even while a model thinks and Slack's limit on edits
 from __future__ import annotations
 
 import logging
+import textwrap
 import threading
 import time
 
@@ -90,7 +91,7 @@ class Message(Watch):
     def log(self, text: str) -> None:
         with self.lock:
             s = int(time.monotonic() - self.started)
-            self.lines.append(f"+{s // 60}:{s % 60:02d}  {safe(text)[:150]}")
+            self.lines.append(f"+{s // 60}:{s % 60:02d}  {textwrap.shorten(safe(text), 240, placeholder='…')}")
 
     def finish(self, line: str = "") -> None:
         """The last edit: the steps and how long they took, without the log. No line: it stopped, and the step it stopped at shows it."""
@@ -115,9 +116,11 @@ class Message(Watch):
             now, out = time.monotonic(), []
             took = clock(now - self.started)
             head = f"*{safe(self.title)}*   {took}" if not self.ended else f"*{safe(self.ended)}*   {took}"
-            rows = [head]
+            rows = [head]  # sent with "expand": Slack would fold a long list and hide the step that is running
             for i, s in enumerate(self.steps):
                 parts = list(s["parts"].values())
+                if s["state"] == DONE and not parts and s["took"] < 1:
+                    continue  # there was nothing to do: a film without people has no characters to tick off
                 done = sum(p["state"] in (DONE, FAILED) for p in parts)
                 count = f"   {done} of {len(parts)}" if len(parts) > 1 else ""
                 if s["state"] == NOW and not self.ended:
@@ -136,10 +139,10 @@ class Message(Watch):
             text = ""
             for r in rows:  # a section holds 3000 characters
                 if len(text) + len(r) > 2800:
-                    out.append({"type": "section", "text": {"type": "mrkdwn", "text": text}})
+                    out.append({"type": "section", "expand": True, "text": {"type": "mrkdwn", "text": text}})
                     text = ""
                 text += ("\n" if text else "") + r
-            out.append({"type": "section", "text": {"type": "mrkdwn", "text": text}})
+            out.append({"type": "section", "expand": True, "text": {"type": "mrkdwn", "text": text}})
             if self.lines and not self.ended:
                 out.append({"type": "context", "elements": [{"type": "mrkdwn", "text": "\n".join(self.lines[-LOG_LINES:])}]})
             return out
