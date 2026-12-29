@@ -88,6 +88,13 @@ def copied_opening(post: str, ask: str) -> bool:
     return len(opening) == 5 and " " + " ".join(opening) + " " in " " + source + " "
 
 
+GENERIC_QUESTION = re.compile(
+    r"^(?:would|could|can|does) (?:you|your (?:ai )?(?:agent|system|team)) "
+    r"(?:ever )?(?:catch|spot|notice|detect|handle) (?:this|that|it|a false success|the problem|the issue)\?",
+    re.I,
+)
+
+
 def main(argv) -> int:
     parser = argparse.ArgumentParser(prog="lint", description="Check a draft before it is shown.")
     parser.add_argument("--platform", required=True)
@@ -116,10 +123,14 @@ def main(argv) -> int:
                     found.append({"severity": "warn", "id": "copied-opening", "post": n,
                                   "message": "Your opening repeats the brief. Lead with the consequence or an "
                                              "actionable check in your own words. Keep evidence and caveats intact."})
+                if GENERIC_QUESTION.match(post):
+                    found.append({"severity": "warn", "id": "generic-question", "post": n,
+                                  "message": "Name the specific action or failure in your question. "
+                                             "Keep the check that distinguishes success from failure."})
         many = len(split_posts(text)) > 1
         for f in found:
             where = f" (post {f['post']})" if many else ""
-            quoted = f' Found: "{f["match"]}"' if f["match"] else ""
+            quoted = f' Found: "{f["match"]}"' if f.get("match") else ""
             print(f"{f['severity'].upper()} {f['id']}{where}: {f['message']}{quoted}")
         errors += sum(f["severity"] == "error" for f in found)
         if not found:

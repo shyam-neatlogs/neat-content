@@ -181,3 +181,11 @@ a useful check, or an unanswered question when the author's style calls for
 one. Put essential caveats such as a simulation in the opening paragraph.
 When lint reports copied-opening, rewrite the lead and rerun lint. Preserve
 the user's quoted wording when explicitly requested.
+
+For technical posts, settle the useful detail before applying voice. Decide
+which claim a reader could check, what to inspect and what would count as a
+failure. Keep that distinction when shortening the draft. If the check is
+your suggestion, phrase it as a test to try. Never imply the team ran it.
+When a question is requested, put the concrete failure in the question.
+If space is tight, trim the setup first. Recheck that a stale result or a
+success message alone could not pass the proposed test.

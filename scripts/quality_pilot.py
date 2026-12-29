@@ -100,7 +100,9 @@ def pending(out):
     return pairs
 
 
-def generate(out, workers, resume=False):
+def generate(out, workers, resume=False, max_calls=1):
+    if not 1 <= max_calls <= 40:
+        raise ValueError("Specify a limit between 1 and 40 draft jobs.")
     problem = jobs.not_ready(jobs.HOME)
     if problem:
         raise SystemExit(problem)
@@ -166,15 +168,34 @@ def generate(out, workers, resume=False):
             raise RuntimeError("No draft returned. Check the account and worker, then resume the run.")
         print(case["id"], arm, len(text), row["flags"], flush=True)
 
-    random.Random(run).shuffle(pairs)
+    # Keep arms of each brief together so small runs still give complete comparisons.
+    ids = [c["id"] for c in cases()]
+    random.Random(run).shuffle(ids)
+    pairs.sort(key=lambda pair: ids.index(pair[0]["id"]))
+    pairs = pairs[:max_calls]
     with ThreadPoolExecutor(max_workers=workers) as pool:
         list(pool.map(write, pairs))
 
 
-if __name__ == "__main__":
+def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("out", type=Path)
     parser.add_argument("--workers", type=int, choices=[1, 2, 3], default=2)
     parser.add_argument("--resume", action="store_true", help="Only regenerate missing or empty rows")
-    args = parser.parse_args()
-    generate(args.out, args.workers, args.resume)
+    parser.add_argument(
+        "--max-calls",
+        type=int,
+        choices=range(41),
+        metavar="0..40",
+        default=0,
+        help="Maximum draft jobs this invocation. Default only shows the plan.",
+    )
+    args = parser.parse_args(argv)
+    if not args.max_calls:
+        print(f"{len(pending(args.out))} pending drafts. No Claude jobs started. Set --max-calls to run.")
+        return
+    generate(args.out, args.workers, args.resume, args.max_calls)
+
+
+if __name__ == "__main__":
+    main()

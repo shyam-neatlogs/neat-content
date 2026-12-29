@@ -108,3 +108,68 @@ class QualityTests(unittest.TestCase):
             self.assertEqual(stats["unpaired"], 39)
             self.assertIn("After revision", page)
             self.assertNotIn("of 20", page)
+
+    def test_dry_run_and_pair_budget(self):
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        from unittest.mock import patch
+
+        from scripts import quality_pilot as q
+
+        with TemporaryDirectory() as temp:
+            path = Path(temp) / "pilot"
+            with patch.object(q, "generate") as generate:
+                q.main([str(path)])
+                generate.assert_not_called()
+            self.assertFalse(path.exists())
+            with (
+                patch.object(q.jobs, "HOME", Path(temp)),
+                patch.object(q.jobs, "not_ready", return_value=None),
+                patch.object(
+                    q.jobs,
+                    "run_job",
+                    return_value=q.jobs.Result(ok=True, reply="ok", drafts={"linkedin": "hello", "x": "hello"}),
+                ) as runner,
+            ):
+                q.generate(path, 2, max_calls=2)
+                self.assertEqual(runner.call_count, 2)
+                self.assertEqual(len({f.name.split("-")[0] for f in path.glob("*.json")}), 1)
+
+    def test_lint_prints_opening_warnings_and_flags_vague_questions(self):
+        from contextlib import redirect_stdout
+        from io import StringIO
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        from unittest.mock import patch
+
+        from library import lint
+
+        with TemporaryDirectory() as tmp:
+            path = Path(tmp) / "x.md"
+            (Path(tmp) / "lint.json").write_text('{"platforms":{"x":{}}}')
+            path.write_text(
+                "in a simulation we ran, an export failed.\n---\nwould your agent catch a false success?\ncheck the destination.\n---\ndid the new export reach the bucket?"
+            )
+            buf = StringIO()
+            with (
+                patch.dict(
+                    lint.os.environ,
+                    NEATCONTENT_PACK=tmp,
+                    NEATCONTENT_ASK="In a simulation we ran, an export failed.",
+                ),
+                redirect_stdout(buf),
+            ):
+                self.assertEqual(lint.main(["--platform", "x", str(path)]), 0)
+            self.assertIn("copied-opening (post 1)", buf.getvalue())
+            self.assertIn("generic-question (post 2)", buf.getvalue())
+            self.assertNotIn("post 3", buf.getvalue())
+
+    def test_archive_has_no_raw_text_or_duplicate_votes(self):
+        from scripts.post_bench import summarize
+
+        rows = [{"text": f"private {n}", "likes": n, "views": 100} for n in range(8)]
+        profile = summarize(rows + [rows[1]], "x")
+        self.assertEqual(profile["all"]["count"], 8)
+        self.assertEqual(profile["high"]["count"], 2)
+        self.assertNotIn("private", str(profile))
+        self.assertIsNone(summarize(rows, "linkedin")["rate"])

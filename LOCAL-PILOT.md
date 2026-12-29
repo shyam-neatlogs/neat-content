@@ -53,7 +53,7 @@ The audit reads one author’s sample files directly from the ZIP and prints agg
 
 ## Review a change to the writer
 
-Use a fresh directory for every new model or prompt. The paired pilot runs **40 model calls** with synthetic facts. Both arms get the same starter work sample. The intervention adds one format-specific preference per platform. No Slack, saved staff profiles or held-out posts are inputs. Run from the checkout root with the same sandbox proof as the local console.
+Use a fresh directory for every new model or prompt. A full paired pilot takes **40 Claude Code draft jobs** with synthetic facts. A job can use several underlying requests. The default command only previews the workload. Add an explicit `--max-calls 2` for one fresh pair, then use `--resume` with an explicit budget for later batches. The review needs complete pairs across all 20 briefs. Both arms get the same starter work sample. The intervention adds one format-specific preference per platform. No Slack, saved staff profiles or held-out posts are inputs. Run from the checkout root with the same sandbox proof as the local console.
 
 ```sh
 export NEATCONTENT_HOME="$PWD/data/pilot" NEATCONTENT_MODEL=sonnet NEATLOGS_ENDPOINT=''
@@ -66,6 +66,21 @@ Open `data/experiment/review.html`. Reviewers can choose A, B or neither and sav
 An empty generation stops new work. To finish the same run later, add `--resume` to the generation command. To compare a revised writer against a previous run, pass `--before data/experiment` to the review command with the **new** folder as its positional argument. Only nonempty drafts for the same brief, platform and preference condition are paired. Check unpaired counts and preserve original results. Repeated briefs measure a regression fix, not generalization to unseen work.
 
 Machine checks flag missing simulation language, unexpected digits, missing keywords, length and accidental inclusion of a private test marker. People must still check factual accuracy and personal fit. The revised lint pass warns if the draft copies its first five words from the current request. The prompt asks for a different opening while preserving qualifications and requested exact wording.
+
+## Compare Carbon with the existing writer
+
+These commands run from the checkout root with the same Python environment. Keep the Google key in the environment as `GEMINI_KEY`. The first two commands each authorize up to two Google API requests. The first sends synthetic briefs in batches of 20. The second sends the synthetic briefs and both sets of generated text from a completed Claude pilot. Inspect the source directory for unintended content first. Never use staff drafts, profiles, customer information or a private thread for this. The checker and browser reviews run locally.
+
+```sh
+python scripts/carbon_bench.py write data/benchmark --max-calls 2
+python scripts/carbon_bench.py judge data/benchmark --source data/experiment --max-calls 2
+python scripts/carbon_bench.py review data/benchmark --source data/experiment
+python scripts/post_bench.py "$PERSONA_FOLDER" data/benchmark/draft-check.html
+```
+
+Use a fresh folder for new inputs. Cached responses are keyed to the model and prompt. A zero budget prevents requests. The judge sees anonymous pairs twice in opposite orders. Review `votes.json` by platform, retaining every unstable, tie or neither decision. The judge assesses writing and technical usefulness. It has no ground truth about whose voice sounds right. The Carbon writer uses a separate text prompt. The live Slack worker and its file tools have no new provider.
+
+Open `carbon.html` to compare Carbon with and without a style request, or `writers.html` to compare the two personalized workflows. Collect human votes before discussing model verdicts. The offline checker embeds aggregate statistics only. It requires at least four distinct original posts on each platform, deduplicates identical text and includes ties at the high quartile threshold. X likes per view are available when every view count is positive. Use these for discussion only.
 
 ## Try discovery without a second Slack bot
 
