@@ -282,7 +282,12 @@ def scenes(plan: dict) -> list[list[dict]]:
     return out
 
 
-def scene_text(number_: int, shots: list[dict]) -> str:
+def silent(plan: dict) -> bool:
+    """No voice and nobody drawn: a line is only read, so the plan calls it a caption."""
+    return plan.get("audio") == "captions" and not any(c["person"] for c in plan["cast"])
+
+
+def scene_text(number_: int, shots: list[dict], quiet: bool = False) -> str:
     """One scene the way you would tell it to a friend: what happens, then who says what."""
     rows = [f"*{number_}.{' ' + escape(shots[0]['scene']) if shots[0]['scene'] else ''}*   {round(shots[0]['from'])}\u2013{round(shots[-1]['to'])} s"]
     for s in shots:
@@ -293,13 +298,13 @@ def scene_text(number_: int, shots: list[dict]) -> str:
         if s.get("portrait"):
             rows.append("Close on the speaker’s avatar.")
         if "headline" in s:
-            rows.append(escape(" · ".join(x for x in (s["label"], s["headline"], s["file"].split("/")[-1]) if x)))
+            rows.append("On screen: " + " · ".join(x for x in (escape(s["label"]), f"*{escape(s['headline'])}*" if s["headline"] else "") if x))
         if s["score"]:
             rows.append(f"On screen: *{s['score']['before']}* becomes *{s['score']['after']}*")
         elif s["text"]:
             rows.append(f"On screen: *{escape(s['text'])}*")
         if s["line"]:
-            rows.append(f"*{escape(s['who'] or 'Voice')}:* \u201c{escape(s['line'])}\u201d")
+            rows.append(f"*{'Caption' if quiet else escape(s['who'] or 'Voice')}:* \u201c{escape(s['line'])}\u201d")
     return "\n".join(rows)[:2900]
 
 
@@ -321,7 +326,7 @@ def plan_card(plan: dict, value: str, waiting: list | None = None) -> tuple[str,
         faces = "with " + escape(listed(drawn)) if drawn else ""
     elif plan.get("audio") == "captions":
         head += ", captions only, no voices"
-    told = scenes(plan)
+    told, quiet = scenes(plan), silent(plan)
     blocks = [{"type": "header", "text": {"type": "plain_text", "emoji": True, "text": plan["title"][:150]}},
               mrk(escape(sentence(plan["idea"])) + "\n" + ", ".join(x for x in (head, faces) if x))]
     lines = []
@@ -329,11 +334,11 @@ def plan_card(plan: dict, value: str, waiting: list | None = None) -> tuple[str,
         # Keep every line visible when a long scene exceeds Slack's block limit.
         chunk = []
         for shot in group:
-            if chunk and len(scene_text(i, chunk + [shot])) >= 2900:
-                lines.append(scene_text(i, chunk))
+            if chunk and len(scene_text(i, chunk + [shot], quiet)) >= 2900:
+                lines.append(scene_text(i, chunk, quiet))
                 chunk = []
             chunk.append(shot)
-        lines.append(scene_text(i, chunk))
+        lines.append(scene_text(i, chunk, quiet))
     blocks += [mrk(line) for line in lines]
     real = [str(i) for i, s in enumerate(told, 1) if any(x["kind"] == "screen" for x in s)]
     tags = [f"{c['name']}, {c['role']}" for c in plan["cast"] if c["role"]]
@@ -382,7 +387,7 @@ def change_card(before: dict, plan: dict, found: list, value: str) -> tuple[str,
     for i, shots, told in found:
         if told:
             title = f"*{i}. {escape(shots[0]['scene'])}*" if shots[0]["scene"] else f"*Scene {i}*"
-            blocks.append(mrk(title + "\n" + scene_text(i, shots).split("\n", 1)[-1]))
+            blocks.append(mrk(title + "\n" + scene_text(i, shots, silent(plan)).split("\n", 1)[-1]))
     quiet = [str(i) for i, _, told in found if not told]
     if quiet:
         blocks.append(mrk(f"Picture or camera corrected in scene{'s' if len(quiet) > 1 else ''} {', '.join(quiet)}, with the same words."))

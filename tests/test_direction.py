@@ -33,8 +33,9 @@ class Direction(unittest.TestCase):
     def test_plan_and_revisions(self):
         p = self.plan()
         card = str(film.plan_card(p, "value"))
-        for label in ("Engineers on X", "Four still fail", "Hidden cases", "badges", "exact words", "experiment-proven.jpg"):
+        for label in ("Engineers on X", "Four still fail", "Hidden cases", "badges", "exact words"):
             self.assertIn(label, card)
+        self.assertNotIn(".jpg", card)
         self.doc = film.changed(p, {"film": {"presentation": "screens"}})
         new = self.plan()
         self.assertIsNone(film.fix(p, new, "remove the faces"))
@@ -241,7 +242,11 @@ class Direction(unittest.TestCase):
         folder.mkdir(parents=True)
         self.doc.update(audio="captions", cast=[dict(name="Narrator", voice="woman")])
         self.doc["shots"][0]["who"] = "Narrator"
-        (folder / "plan-1.json").write_text(json.dumps(self.plan()))
+        plan = self.plan()
+        card = str(film.plan_card(plan, "v"))
+        self.assertIn("*Caption:*", card)  # nobody speaks, so nobody is named
+        self.assertNotIn("Narrator", card)
+        (folder / "plan-1.json").write_text(json.dumps(plan))
         body = {"user": {"id": "U2"}, "channel": {"id": "C1"}, "message": {"thread_ts": "1"},
                 "actions": [{"action_id": film.MAKE, "value": feedback.draft_value("U2", "film:1")}]}
         with patch.object(filmkit, "ready", return_value=False), patch.object(film, "queue", return_value=0) as queue:
