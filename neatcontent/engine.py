@@ -32,10 +32,12 @@ create table if not exists voice_reviews (
  payload text, status text, unique(user,source));
 """
 HELP = (
-    "No posts yet? Send me a DM with 'My work: what I do | one sentence in my own words'. "
-    "Use a topic safe to share. I'll show you the exact memory before saving it. "
-    "You can also share My audience: who you write for, My expertise: topics you know, or My perspective: a belief in your own words. "
-    "You can also DM 'my voice' to manage it."
+    "Tell me more about you in a DM, one line at a time, only what is safe to share:\n"
+    "\u2022 My audience: who you write for\n"
+    "\u2022 My expertise: topics you know\n"
+    "\u2022 My perspective: a belief in your own words\n"
+    "\u2022 My work: what I do | one sentence in my own words, when you have no posts yet\n"
+    "I show you exactly what I would save before I save it. My voice lists it."
 )
 
 
@@ -68,10 +70,12 @@ def work_entry(work, example):
 
 def label(item):
     if "dimension" in item:
-        return f"Your {item['dimension']} · {item['value']}"
+        return f"Your {item['dimension']}: {item['value']}"
     if "work" in item:
-        return f"Work topic · {item['work']}\nYour writing sample · {item['example']}"
-    return f"{item['platform']} · {item['kind']} · {item['style']}"
+        return f"Your work: {item['work']}\nIn your words: {item['example']}"
+    where = {"x": "X", "linkedin": "LinkedIn", "blog": "blog"}.get(item["platform"], item["platform"])
+    what = {"orig": "posts", "reply": "replies", "quote": "quote posts"}.get(item["kind"], item["kind"])
+    return f"\u201c{item['style']}\u201d in your {where} {what}"
 
 
 def actions(user, ident, saved=False):
@@ -122,10 +126,10 @@ def propose(bot, user, item, source, why=""):
         )
     if not ident:
         return
-    text = (why + "\n" if why else "") + "Remember this for your drafts?\n" + label(item)
+    text = (why + "\n" if why else "") + "Shall I remember this for your next drafts?\n" + label(item)
     try:
         bot.client.chat_postMessage(
-            channel=user, text="Review a proposed voice update", blocks=[section(text), actions(user, ident[0])]
+            channel=user, text="Shall I remember this for your next drafts?", blocks=[section(text), actions(user, ident[0])]
         )
     except Exception:
         bot.store.run(
@@ -214,7 +218,9 @@ def on_message(bot, user, channel, ts, text):
         number = int(page[1] or "1")
         offset = (number - 1) * 8
         more = f" Send my voice {number + 1} to see older updates." if len(saved) > offset + 8 else ""
-        bot.client.chat_postMessage(channel=user, text=f"{len(saved)} reviewed updates. {HELP}{more}")
+        bot.client.chat_postMessage(channel=user, text=(f"I remember {len(saved)} thing{'s' if len(saved) > 1 else ''} about how you write, below.{more}" if saved else
+                                                        "I write from your own posts and have nothing more saved yet. When you approve a draft you changed, I ask here if I should remember the change.")
+                                    + "\n\n" + HELP)
         for ident, item in saved[offset : offset + 8]:
             bot.client.chat_postMessage(
                 channel=user, text="Saved voice update", blocks=[section(label(item)), actions(user, ident, True)]
@@ -451,8 +457,8 @@ def review(bot, user, channel, thread, key):
                 measure(bot, user, channel, thread, platform, chain[-1]["format"], versions[0][1], versions[-1][1])
             continue
         counts = " → ".join(str(len(text.split())) for _, text in versions[-8:])
-        revisions = "1 revision" if len(edits) == 1 else f"{len(edits)} revisions"
-        why = f"{revisions} · draft lengths in words · {counts}"
+        times = {1: "once", 2: "twice"}.get(len(edits), f"{len(edits)} times")
+        why = f"You changed this draft {times} (words: {counts})."
         for lesson in lessons[-2:]:
             item = {"platform": platform, "kind": chain[-1]["format"], "style": lesson}
             # One review per author, thread, style and format. Count reviewed
@@ -465,5 +471,5 @@ def review(bot, user, channel, thread, key):
                 f"edit:{marker}:",
                 source,
             )[0]["n"]
-            reason = why + (f" · observed in {prior + 1} separate threads" if prior else "")
+            reason = why + (f" You asked for this in {prior + 1} separate threads." if prior else "")
             propose(bot, user, item, source, reason)

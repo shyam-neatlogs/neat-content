@@ -506,7 +506,7 @@ class Team(unittest.TestCase):
         body = click(self.slack, feedback.APPROVE, thread=thread)
         body["channel"]["id"] = "D1"
         self.bot.on_feedback(body)
-        self.assertIn("3 revisions", str(self.slack.calls))
+        self.assertIn("3 times", str(self.slack.calls))
         self.assertEqual(sum("neatcontent_learn_brief_link" in str(kw) for _, kw in self.slack.calls), 1)
         self.press("neatcontent_learn_accept")
         memory = mcp.Api(self.bot).call("U1", "get_voice_context", {"platform": "x", "kind": "orig"})["voice"]

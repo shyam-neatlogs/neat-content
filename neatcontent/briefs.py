@@ -321,13 +321,13 @@ def open_view(bot, user, channel, thread, action, token, trigger):
         platform = next((p for p in ("linkedin", "blog") if p in source.lower()), "x")
         blocks = [
             field("purpose", "What kind of writing?", PURPOSE, intent),
-            field("platform", "Public destination (ignored for internal specs)", PLATFORM, platform),
+            field("platform", "Where will it be posted? (skip for an internal spec)", PLATFORM, platform),
             field("voice", "Voice", VOICE),
             field("source", "What happened? Include the facts to use.", initial=source),
             field("notes", "Additional insights for this draft", optional=True),
         ]
         if suggestions.enabled():
-            blocks.append(field("scope", "After publication (never for internal specs or blogs)", SCOPE))
+            blocks.append(field("scope", "Once it is posted (X and LinkedIn only)", SCOPE))
     else:
         blocks = [
             field("link", "Your published " + PLATFORM[row["platform"]] + " URL"),

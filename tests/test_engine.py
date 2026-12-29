@@ -66,7 +66,7 @@ class EngineTests(unittest.TestCase):
         self.press(feedback.APPROVE)
         cards = [kw for k, kw in self.client.calls if k == "post" and kw["channel"] == "U1"]
         self.assertEqual(len(cards), 1)
-        self.assertIn("3 revisions", str(cards))
+        self.assertIn("3 times", str(cards))
         self.assertNotIn("Lead with the failure", self.context())
         self.press("neatcontent_learn_accept", "U2")
         self.assertNotIn("Lead with the failure", self.context())
@@ -248,7 +248,7 @@ class EngineTests(unittest.TestCase):
         self.send("Drop hashtags")
         self.send("yes")
         self.press(feedback.APPROVE)
-        self.assertIn("2 revisions", str(self.client.calls))
+        self.assertIn("twice", str(self.client.calls))
         self.assertIn("Avoid hashtags", str(self.client.calls))
 
     def test_work_entry_cannot_reactivate_via_pending_rule_after_forget(self):
