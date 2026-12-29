@@ -16,14 +16,14 @@ import re
 import time
 from pathlib import Path
 
-from . import crew, direction, edit, feedback, filmkit, jobs, live, people, slackui
+from . import casting, crew, direction, edit, feedback, filmkit, jobs, live, people, slackui
 
 log = logging.getLogger("neatcontent.film")
 
 REVIEW, DECLINE = "neatcontent_film_review", "neatcontent_film_decline"
 MAKE = "neatcontent_film_make"
 PATTERN = r"^neatcontent_film_"
-KINDS = ("film", "face")  # jobs that wait in the film line, not in the line for drafts
+KINDS = ("film", "face", "cast")  # jobs that wait in the film line, not in the line for drafts
 MAX_SECONDS, MAX_SHOTS = 60, 24
 WORDS_A_SECOND, BREATH = 2.3, 0.9  # measured on nine acted lines: 29.0 s real, 29.7 s by this rule
 SHOTS = ("talk", "action", "screen", "card", "end")
@@ -122,7 +122,7 @@ def score(value) -> dict | None:
     return {k: words(value.get(k), 40) for k in ("before", "after", "before_label", "after_label")}
 
 
-def read(path: Path, allowed: dict, folder: Path | None = None, faces: dict | None = None) -> dict | None:
+def read(path: Path, allowed: dict, folder: Path | None = None, faces: dict | None = None, *, ensemble=False) -> dict | None:
     """The plan the writer saved, with only the parts we know, and times that always add up."""
     try:
         if path.is_symlink() or not path.is_file() or path.stat().st_size > 200_000:
@@ -134,7 +134,7 @@ def read(path: Path, allowed: dict, folder: Path | None = None, faces: dict | No
         return None
     brief = direction.brief(doc)
     cast = []
-    for c in (doc.get("cast") if isinstance(doc.get("cast"), list) else [])[:6]:
+    for c in (doc.get("cast") if isinstance(doc.get("cast"), list) else [])[:24 if ensemble else 6]:
         if isinstance(c, dict) and words(c.get("name"), 40):
             who = words(c.get("person"), 40).lower()
             unavailable = who and who not in (faces or {})
@@ -826,6 +826,9 @@ def on_face(bot, body: dict, action_id: str, user: str, channel: str, thread: st
 
 def work(bot, job: jobs.Job) -> None:
     """One job from the film line: make the film of an approved plan, the fix somebody asked for, or a drawing of somebody."""
+    if job.kind == "cast":
+        casting.work(bot, job)
+        return
     if job.kind == "face":
         draw_face(bot, job)
         return
@@ -908,6 +911,10 @@ def on_press(bot, body: dict) -> None:
     channel = (body.get("channel") or {}).get("id") or (body.get("container") or {}).get("channel_id")
     message = body.get("message") or {}
     thread = message.get("thread_ts") or message.get("ts")
+    if action.get("action_id", "").startswith(casting.PREFIX):
+        if channel and thread and user == owner:
+            casting.press(bot, channel, thread, user, action["action_id"][len(casting.PREFIX):], key)
+        return
     number = key.removeprefix("film:")
     if not channel or not thread or not number.isdigit():
         return

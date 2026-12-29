@@ -169,6 +169,8 @@ def cast_prompt(plan: dict, cast: list[dict]) -> str:
 
 
 def in_shot(plan: dict, shot: dict) -> list[dict]:
+    if plan.get("ensemble"):
+        return [c for c in plan["cast"] if c["name"] in shot["players"]]
     text = f"{shot['see']} {shot['camera']}"
     return [c for c in plan["cast"] if re.search(rf"\b{re.escape(c['name'])}\b", text, re.I) or c["name"] == shot["who"] and shot["kind"] == "talk"]
 
@@ -200,6 +202,8 @@ def shot_prompt(plan: dict, shot: dict) -> str:
 
 def characters(plan: dict, folder: Path, faces) -> dict:
     """A reference picture for everybody in the film: {name: picture}. Invented people share one sheet."""
+    if plan.get("ensemble"):
+        return {c["name"]: faces.folder / (c["person"] + "-approved.png") for c in plan["cast"]}
     out = {c["name"]: twice(lambda c=c: avatar(c["person"], c["looks"], faces)) for c in plan["cast"] if c.get("person") and faces}
     rest = [c for c in plan["cast"] if c["name"] not in out]
     if rest:
@@ -469,7 +473,7 @@ def timeline(plan: dict, parts: dict) -> list[dict]:
         end = max(words_[-1][2] if words_ else 0, 0)
         tail = 0.16 if after.get("kind") == "talk" else 0.3
         dur = lead + end + tail if p.get("voice") else s["seconds"]
-        if p.get("voice") and s["kind"] != "talk":
+        if p.get("voice") and (s["kind"] != "talk" or plan.get("ensemble")):
             dur = max(dur, s["seconds"])
         dur = round(dur * edit.FPS) / edit.FPS
         cut = None
