@@ -125,7 +125,7 @@ def take(bot, job: jobs.Job, goal: str, folder: Path, kind: str, context: str = 
                 plan = {"finish": True}
             if plan.get("pass"):
                 return None
-            say = words(plan.get("say"), 400) or say
+            say = whole(words(plan.get("say"), 1000), 260) or say
             if plan.get("stop"):
                 raise Trouble(words(plan["stop"], 500))
             if plan.get("finish") and did:
@@ -166,6 +166,16 @@ def take(bot, job: jobs.Job, goal: str, folder: Path, kind: str, context: str = 
 
 def words(value, limit: int) -> str:
     return re.sub(r"\s+", " ", value).strip()[:limit] if isinstance(value, str) else ""
+
+
+def whole(text: str, limit: int) -> str:
+    """Only whole sentences, as many as fit."""
+    kept = ""
+    for part in re.findall(r".+?(?:[.!?](?=\s|$)|$)", text):
+        if kept and len(kept + part) > limit:
+            break
+        kept += part
+    return kept.strip()[:limit]
 
 
 # ---- in Slack -----------------------------------------------------------------------------------

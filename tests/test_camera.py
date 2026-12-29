@@ -123,6 +123,10 @@ class CameraTests(Base):
         FakeLine.answers = [camera.Trouble(camera.SIGNED_OUT)]
         self.assertEqual(self.say("record alerts", GO).reply, camera.SIGNED_OUT)
 
+    def test_a_long_message_ends_with_a_whole_sentence(self):
+        self.assertEqual(camera.whole("It shows the list. Then the types. " + "More " * 90 + ".", 260), "It shows the list. Then the types.")
+        self.assertEqual(camera.whole("Version 4.2 is here", 260), "Version 4.2 is here")
+
     def test_who_goes_to_the_camera(self):
         job = lambda t: jobs.Job(channel="C9", thread="9.9", user="U1", text=t)
         for yes in ("record how alerts work", "take a screenshot of incidents", "can you screen record the traces page", "make a recording of the new experiment page", "Record a video of how detections work"):

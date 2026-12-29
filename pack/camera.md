@@ -58,6 +58,7 @@ One JSON object and nothing else. One of these:
     {"pass": true}
 
 - `now`: what you do now, a few plain words the person sees while they wait.
-- `say`: one or two sentences for the person: what the recording really shows, and what it leaves out. Only what you saw in the pictures.
+- `say`: one sentence for the person, at most 25 words: what the recording really shows. Only what you saw in the pictures. A second short sentence only if
+  something they asked for is not in it. No project names and no list of what else could have been shown.
 - More `steps` without `restart` go on where the recording is.
 - `pass`: the message is not about a recording (thanks, a chat, a request for a post). Somebody else answers it.
