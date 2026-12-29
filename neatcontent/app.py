@@ -116,6 +116,9 @@ class Bot:
             except Exception:
                 path.unlink(missing_ok=True)
                 continue
+            if job.kind == "draw":  # storyboards are gone
+                path.unlink(missing_ok=True)
+                continue
             if not job.quiet:  # a thread we only listen in may not be about us at all
                 try:
                     self.client.chat_postMessage(channel=job.channel, thread_ts=job.thread,

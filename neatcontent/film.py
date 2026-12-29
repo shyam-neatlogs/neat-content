@@ -30,6 +30,8 @@ STYLE = "bold inked graphic novel, like the cover art of a blockbuster game: con
 SCREENS = Path(__file__).resolve().parents[1] / "pack" / "screens"  # real product screens anybody may use in a film
 PICTURES, RECORDINGS = (".png", ".jpg", ".jpeg"), (".mp4", ".mov", ".webm")
 
+OLD = "This plan is from an older version of me. Reply \u201cplan it again\u201d and I'll make a new one."
+
 
 # ---- the plan ---------------------------------------------------------------------------------
 def words(value, limit: int) -> str:
@@ -48,9 +50,18 @@ def voices(home: Path) -> dict:
 def number(value, least: float, most: float, otherwise: float) -> float:
     try:
         value = float(value)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return otherwise
     return min(max(value, least), most) if math.isfinite(value) else otherwise
+
+
+def known(value, among, otherwise: str) -> str:
+    return value if isinstance(value, str) and value in among else otherwise
+
+
+def old(plan: dict) -> bool:
+    """A plan card from before the film maker changed: its shots lack what we need now."""
+    return any("tell" not in s or "enter" not in s for s in plan["shots"])
 
 
 def screen(file: str, folder: Path | None) -> Path | None:
@@ -74,7 +85,7 @@ def places(value, file: str) -> list[list[float]]:
     out = []
     for v in (value if isinstance(value, list) else [])[:12]:
         v = known.get(v) if isinstance(v, str) else v
-        if isinstance(v, list) and len(v) == 4 and all(isinstance(n, (int, float)) and math.isfinite(n) and 0 <= n <= 1 for n in v) and v[2] > 0.01 and v[3] > 0.01:
+        if isinstance(v, list) and len(v) == 4 and all(isinstance(n, (int, float)) and 0 <= n <= 1 for n in v) and v[2] > 0.01 and v[3] > 0.01:
             out.append([v[0], v[1], min(v[2], 1 - v[0]), min(v[3], 1 - v[1])])
     return [v for v in out if v[2] > 0.01 and v[3] > 0.01][:3]
 
@@ -92,7 +103,7 @@ def read(path: Path, allowed: dict, folder: Path | None = None, faces: dict | No
         if path.is_symlink() or not path.is_file() or path.stat().st_size > 200_000:
             return None
         doc = json.loads(path.read_text())
-    except (OSError, ValueError):
+    except (OSError, ValueError, RecursionError):
         return None
     if not isinstance(doc, dict) or not isinstance(doc.get("shots"), list):
         return None
@@ -105,7 +116,7 @@ def read(path: Path, allowed: dict, folder: Path | None = None, faces: dict | No
             cast.append({"name": words(c["name"], 40), "person": who, "looks": (faces[who].get("looks") if who else "") or words(c.get("looks"), 300),
                          "voice": voice if voice in allowed else "", "role": words(c.get("role"), 40)})
     names = {c["name"].lower(): c["name"] for c in cast}
-    shots, at = [], 0.0
+    shots, at, missing = [], 0.0, []
     for s in doc["shots"][:MAX_SHOTS]:
         if not isinstance(s, dict):
             continue
@@ -116,7 +127,8 @@ def read(path: Path, allowed: dict, folder: Path | None = None, faces: dict | No
         kind = s.get("kind") if s.get("kind") in SHOTS else ("talk" if line else "action")
         kind = "action" if kind == "talk" and not (line and who) else kind
         text, file, numbers = words(s.get("text"), 60), words(s.get("file"), 200), None
-        if kind == "screen" and not screen(file, folder):
+        if kind == "screen" and not screen(file, folder):  # never drawn instead: the person is asked for it
+            missing.append(file.rsplit("/", 1)[-1] or tell or "a screen")
             kind = "talk" if line and who else "action"
         if kind == "card":
             numbers = score(s.get("score"))
@@ -126,7 +138,8 @@ def read(path: Path, allowed: dict, folder: Path | None = None, faces: dict | No
             text = text or "The fastest path from failure to fix."
         if kind in ("talk", "action") and not (see or tell):
             continue
-        need = len(line.split()) / WORDS_A_SECOND + BREATH if line else 2.5 if kind == "end" or numbers else 0.8 if kind == "card" else 1.2
+        least = 2.5 if kind == "end" or numbers else 0.8 if kind == "card" else 1.2  # a number has to finish counting, whatever is said over it
+        need = max(len(line.split()) / WORDS_A_SECOND + BREATH if line else 0, least)
         seconds = math.ceil(max(number(s.get("seconds") or 3, 0.8, 8, 3), min(need, 8)) * 4) / 4
         if at + seconds > MAX_SECONDS + 15:  # a little over is better than a story without its end
             break
@@ -134,8 +147,8 @@ def read(path: Path, allowed: dict, folder: Path | None = None, faces: dict | No
         shots.append({"n": len(shots) + 1, "from": at, "to": at + seconds, "seconds": seconds, "kind": kind, "scene": words(s.get("scene"), 50),
                       "tell": tell, "see": see or tell, "camera": words(s.get("camera"), 120), "who": who if line else "",
                       "line": line, "how": words(s.get("how"), 60) if line else "", "text": text, "score": numbers,
-                      "tone": s.get("tone") if s.get("tone") in edit.TONES else "dark", "sound": words(s.get("sound"), 120), "place": words(s.get("place"), 500),
-                      "enter": s.get("enter") if s.get("enter") in edit.ENTER else "cut", "music": "off" if s.get("music") == "off" else "",
+                      "tone": known(s.get("tone"), edit.TONES, "dark"), "sound": words(s.get("sound"), 120), "place": words(s.get("place"), 500),
+                      "enter": known(s.get("enter"), edit.ENTER, "cut"), "music": "off" if s.get("music") == "off" else "",
                       "file": file if real else "", "look": places(s.get("look"), file) if real else [],
                       "cursor": names.get(words(s.get("cursor"), 40).lower(), "") if real else "", "click": real and s.get("click") is True,
                       "from_second": number(s.get("from_second"), 0, 3600, 0) if real else 0, "speed": number(s.get("speed"), 0.25, 8, 1) if real else 1})
@@ -143,10 +156,11 @@ def read(path: Path, allowed: dict, folder: Path | None = None, faces: dict | No
     if len(shots) < 2:
         return None
     needs = [words(n, 200) for n in (doc.get("needs") if isinstance(doc.get("needs"), list) else []) if words(n, 200)][:4]
+    needs = ([f"I can't use the screen \u201c{m}\u201d. Attach it as a PNG, JPG, MP4, MOV or WEBM." for m in missing] + needs)[:4]
     return {"title": words(doc.get("title"), 80) or "Untitled film", "idea": words(doc.get("idea"), 400), "seconds": at,
             "ratio": "9:16" if doc.get("ratio") == "9:16" else "16:9", "world": words(doc.get("world"), 500),
             "style": words(doc.get("style"), 200) or STYLE, "music": words(doc.get("music"), 300),
-            "cast": cast, "shots": shots, "needs": needs}
+            "cast": cast, "shots": shots, "needs": needs, "missing": missing}
 
 
 def bare(text: str) -> str:
@@ -316,6 +330,8 @@ def work(bot, job: jobs.Job) -> None:
     started, watch = time.monotonic(), None
     try:
         plan = json.loads((folder / f"plan-{number}.json").read_text())
+        if old(plan):
+            raise filmkit.Trouble(OLD)
         value = feedback.draft_value(job.user, f"film:{number}")
         watch = live.Message(bot.client, job.channel, job.thread, f"Making \u201c{plan['title']}\u201d", filmkit.STEPS, keep=folder / f"progress-film-{number}")
         film, stills, wrong = filmkit.make(plan, folder, jobs.thread_dir(job, bot.home), voices(bot.home), number, watch, people.Faces(bot))
@@ -363,7 +379,14 @@ def on_press(bot, body: dict) -> None:
     if not filmkit.ready():
         bot.whisper(channel, thread, user, "I can plan films here, but the film maker isn't connected yet.")
         return
-    open_ = blanks(json.loads((folder / f"plan-{number}.json").read_text()))
+    plan = json.loads((folder / f"plan-{number}.json").read_text())
+    if old(plan):
+        bot.whisper(channel, thread, user, OLD)
+        return
+    if plan.get("missing"):
+        bot.whisper(channel, thread, user, f"I need the real screen \u201c{plan['missing'][0]}\u201d first. Attach it here as a PNG, JPG, MP4, MOV or WEBM, or tell me to leave it out.")
+        return
+    open_ = blanks(plan)
     if open_:
         bot.whisper(channel, thread, user, f"Tell me what goes in {' and '.join(open_[:3])} first. Reply here and I'll update the plan.")
         return

@@ -112,8 +112,8 @@ CURSOR = ('<svg width="54" height="62" viewBox="0 0 27 31"><path d="M2 2v23.5l6.
 
 STYLE = """
 @font-face{font-family:Sans;src:url(assets/sans.ttf);font-weight:400 700;font-stretch:75% 100%}
-*{box-sizing:border-box}html,body{margin:0;background:#0b0d11}
-#root{position:relative;overflow:hidden;background:#0b0d11;font-family:Sans;letter-spacing:-.02em;color:#fff}
+*{box-sizing:border-box}html,body{margin:0;background:#000}
+#root{position:relative;overflow:hidden;background:#000;font-family:Sans;letter-spacing:-.02em;color:#fff}
 .full{position:absolute;inset:0;width:100%;height:100%}.stage{position:absolute;inset:0;overflow:hidden}
 video.full,img.full{object-fit:cover}
 .desk{position:absolute;inset:0;background:radial-gradient(120% 90% at 28% 12%,#2a3140 0%,#141820 48%,#0a0c10 100%);perspective:2600px;overflow:hidden}
@@ -191,8 +191,6 @@ def page_of(shot: dict, w: int, h: int, at: float, before: dict | None = None) -
     tall = h > w
     rest_w = w * (1.5 if tall else 0.8)
     height = rest_w * ph / pw
-    if height > h * 0.86 and not tall:  # a long page starts at its top
-        height = min(height, h * 1.6)
     rest = {"z": 1.0, "x": (w - rest_w) / 2 if not tall else w * 0.06, "y": max((h - height) / 2, h * 0.09)}
     if before:  # the same page as in the shot before: the camera goes on from where it was
         rest = {k: before[k] for k in "zxy"}
@@ -217,8 +215,8 @@ def page_of(shot: dict, w: int, h: int, at: float, before: dict | None = None) -
         if shot.get("click"):  # the click ends the shot: what comes next is what it did
             arrive = max(arrive, at + shot["dur"] - 0.38 - move)
         move = min(move, max(at + shot["dur"] - 0.38 - arrive, 0.25))
-        out["cursor"] = {"x0": round(rest_w * 0.72), "y0": round(height * 0.82), "x": round(x, 1), "y": round(y, 1), "t": round(arrive, 3), "move": round(move, 3),
-                         "click": snap(arrive + move + 0.08) if shot.get("click") else 0, "z": last["z"], "size": round(1.15 / last["z"], 3)}
+        out["cursor"] = {"x0": round(rest_w * 0.72), "y0": round(min(height, h) * 0.82), "x": round(x, 1), "y": round(y, 1), "t": round(arrive, 3), "move": round(move, 3),
+                         "click": min(snap(arrive + move + 0.08), snap(at + shot["dur"] - 2 / FPS)) if shot.get("click") else 0, "z": last["z"], "size": round(1.15 / last["z"], 3)}
     return out
 
 
@@ -263,6 +261,9 @@ def compose(plan: dict, shots: list[dict], folder: Path) -> tuple[Path, list[tup
             again = last["looks"][-1] if last and last["looks"] and s["file"] == shots[i - 1].get("file") else None
             d["page"] = p = page_of({**s, "dur": dur}, w, h, at, again)
             src = media(s["still"] if not s.get("clip") else s["clip"], i)
+            q = shots[i - 1]
+            if i and not s.get("from_second") and s["file"] == q.get("file"):  # the same recording goes on, it does not start again
+                s["from_second"] = round(q.get("from_second", 0) + q["dur"] * q.get("speed", 1), 3)
             film = src.endswith((".mp4", ".mov", ".webm"))
             inner = (f'<video id="v{i}" muted playsinline src="{src}" {span} data-media-start="{s.get("from_second", 0)}" data-playback-rate="{s.get("speed", 1)}" data-track-index="0"></video>'
                      if film else f'<img src="{src}">')
@@ -401,7 +402,7 @@ SHEET_EVERY = 2
 def contact_sheet(film: Path) -> None:
     """The writer cannot watch a recording, so it gets a picture of it: a frame every two seconds, left to right, top to bottom."""
     try:
-        ff("-t", "120", "-i", str(film), "-vf", f"fps=1/{SHEET_EVERY},scale=640:-2,tile=4x15:nb_frames=60", "-frames:v", "1", "-q:v", "4", str(film.with_name(film.name + ".sheet.jpg")))
+        ff("-t", "120", "-i", str(film), "-vf", f"fps=10,select='not(mod(n,{10 * SHEET_EVERY}))',scale=640:-2,tile=4x15:nb_frames=60", "-frames:v", "1", "-q:v", "4", str(film.with_name(film.name + ".sheet.jpg")))
     except (OSError, RuntimeError) as error:
         log.warning("no pictures from a recording: %s", str(error)[:200])
 
@@ -540,6 +541,7 @@ def faults(film: Path, shots: list[dict], sound: Path) -> list[str]:
     for s in shots:  # every line must be heard where its shot is
         if s.get("voice"):
             heard = re.search(r"max_volume: (-?[\d.]+) dB", ff("-ss", f"{s['at'] + s['lead']:.3f}", "-t", f"{max(s['dur'] - s['lead'], 0.3):.3f}", "-i", str(sound), "-af", "volumedetect", "-f", "null", "-"))
-            if not heard or float(heard[1]) < -24:
+            alone = re.search(r"max_volume: (-?[\d.]+) dB", ff("-i", str(s["voice"]), "-af", "volumedetect", "-f", "null", "-"))  # music hides a silent line in the mix
+            if not heard or float(heard[1]) < -24 or not alone or float(alone[1]) < -45:
                 out.append(f"nobody is heard at {s['at']:.1f} s")
     return out
