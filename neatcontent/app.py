@@ -20,7 +20,7 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
-from . import briefs, choices, edit, engine, feedback, film, jobs, learn, mcp, personas, progress, slackui, suggestions
+from . import briefs, choices, crew, edit, engine, feedback, film, jobs, learn, mcp, personas, progress, slackui, suggestions
 from .store import Store
 
 log = logging.getLogger("neatcontent")
@@ -147,10 +147,10 @@ class Bot:
         job.quiet = quiet
         self.enqueue(job)
 
-    def enqueue(self,job):
+    def enqueue(self, job):
         """Queue a validated request without interpreting embedded material as commands."""
         ahead = self.queue.qsize() + (1 if self.busy else 0)
-        channel,thread,quiet=job.channel,job.thread,job.quiet
+        channel, thread, quiet = job.channel, job.thread, job.quiet
         self.remember(job)  # first: the request is kept whatever Slack does next
         self.queue.put(job)
         if quiet:
@@ -328,24 +328,28 @@ class Bot:
             watcher = threading.Thread(target=watch, daemon=True)
             watcher.start()
             kwargs = {"runner": self.runner} if self.runner else {}
-            context = "" if job.kind in ("brief","internal","analysis","suggestion") else self.context(job)
-            result = jobs.run_job(job, self.home, context=context, progress=path, **kwargs)
+            scripted = job.kind in ("brief", "internal", "analysis", "suggestion")
+            context = "" if scripted and (job.ts == job.thread or job.kind == "suggestion") else self.context(job)
+            notes = ""
+            if not scripted:
+                notes = film.who_is_there(self.home, job.user, job.user_name) + crew.scout(job, self.home, context, path, self.runner)
+            result = jobs.run_job(job, self.home, context=context, progress=path, notes=notes, **kwargs)
             done.set()
             watcher.join(timeout=5)
             key = f"{job.channel}:{job.ts or job.thread}"
             if result.reply.strip() == jobs.NOREPLY and not result.files:
                 ui.status("")
                 return result  # not for us: say nothing
-            if job.kind in ("analysis","internal"):
-                ui.finish(progress.read(path),result.reply,result.ok,time.monotonic()-started,"",False)
+            if job.kind in ("analysis", "internal"):
+                ui.finish(progress.read(path), result.reply, result.ok, time.monotonic() - started, "", False)
                 return result
-            plan = None if job.kind in ("brief","suggestion") else film.plan_in(self, job, result)
+            plan = None if job.kind in ("brief", "suggestion") else film.plan_in(self, job, result)
             if plan:
                 ui.finish(progress.read(path), result.reply, True, time.monotonic() - started, "", False)
                 film.show_plan(self, job, result, plan)
                 return result
             doc = choices.load(result.out_dir) if result.out_dir else {}
-            options = bool(doc.get("choices"))  # a pick between drafts comes first; the verdict buttons after it
+            options = bool(doc.get("choices") or doc.get("questions"))  # a pick between drafts comes first; the verdict buttons after it
             is_draft = bool(result.ok and not options and (result.drafts or result.files or "```" in result.reply))
             if job.company:
                 ui.finish(progress.read(path), result.reply, result.ok, time.monotonic() - started, "", False)
@@ -364,7 +368,7 @@ class Bot:
             self.deliver(job, result, doc)
             if engine.enabled() and result.ok and not options:
                 try:
-                    briefs.after(self,job,result)
+                    briefs.after(self, job, result)
                 except Exception as error:
                     log.warning("publication form unavailable: %s",type(error).__name__)
             return result
@@ -418,7 +422,8 @@ class Bot:
                     file_ids[f.get("name") or f.get("title")] = f["id"]
             except Exception as error:
                 log.warning("private upload failed: %s", slackui._err(error))
-        for rule in doc.get("remember") or []:  # a lasting preference they stated: saved only if they confirm
+        rules = [] if job.company or job.kind == "suggestion" else doc.get("remember")
+        for rule in rules or []:  # a lasting preference they stated: saved only if they confirm
             try:
                 rule_id = self.store.add_rule(job.user, rule, job.channel, job.thread)  # waits as a question
                 self.client.chat_postMessage(**({"channel": job.user} if engine.enabled() else
@@ -427,6 +432,10 @@ class Bot:
                                              blocks=feedback.remember_blocks(rule_id, rule))
             except Exception as error:
                 log.warning("remember question refused: %s", slackui._err(error))
+        if doc.get("questions"):
+            text, blocks = choices.ask(doc["questions"], job.user)
+            self.client.chat_postMessage(channel=job.channel, thread_ts=job.thread, text=text, blocks=blocks)
+            return
         if doc.get("choices"):
             text, blocks = choices.message(doc, file_ids, job.user)
             for attempt in range(5):  # a just-uploaded file needs a moment before an image block takes it
@@ -472,6 +481,34 @@ class Bot:
         self.on_mention({"user": user, "channel": channel, "ts": str(action.get("action_ts") or message.get("ts")),
                          "thread_ts": thread, "team": (body.get("team") or {}).get("id", ""),
                          "text": f"(picked {label}) {action.get('value', '')}"})
+
+    def on_answers(self, body: dict) -> None:
+        """Go on under our questions: show what was chosen, then start the next round with it."""
+        action = (body.get("actions") or [{}])[0]
+        if action.get("action_id") != choices.GO:
+            return  # choosing an answer is not sending it
+        user = (body.get("user") or {}).get("id", "")
+        channel = (body.get("channel") or {}).get("id") or (body.get("container") or {}).get("channel_id")
+        message = body.get("message") or {}
+        thread = message.get("thread_ts") or message.get("ts")
+        if not channel or not thread or not may_ask(user):
+            return
+        if action.get("value") != user:
+            self.whisper(channel, thread, user, NOT_YOURS)
+            return
+        once = jobs.plain_dir(jobs.thread_dir(jobs.Job(channel=channel, thread=thread, user=user, text=""), self.home) / "answered") / jobs.safe(str(message.get("ts")))
+        try:
+            once.touch(exist_ok=False)  # two quick presses are one answer
+        except FileExistsError:
+            return
+        chosen = choices.answers(body)
+        try:
+            self.client.chat_update(channel=channel, ts=message.get("ts"), text="Answered",
+                                    blocks=[{"type": "section", "text": {"type": "plain_text", "text": f"{q}\n\u2192 {a}"[:2900]}} for q, a in chosen])
+        except Exception as error:
+            log.warning("could not mark the answers: %s", slackui._err(error))
+        self.on_mention({"user": user, "channel": channel, "ts": str(action.get("action_ts") or message.get("ts")), "thread_ts": thread,
+                         "team": (body.get("team") or {}).get("id", ""), "text": "(picked answers) " + " ".join(f"{q} {a}." for q, a in chosen)})
 
     def on_feedback(self, body: dict) -> None:
         """A press on Approve / Like / Dislike / Give feedback, on a reason, or on Remember / No / Undo."""
@@ -669,15 +706,20 @@ def main() -> None:
         ack()
         bot.on_choice(body)
 
+    @app.action(_re.compile(choices.ASKS))
+    def answered(ack, body):
+        ack()
+        bot.on_answers(body)
+
     @app.action(_re.compile(feedback.PATTERN))
     def pressed(ack, body):
         ack()
         bot.on_feedback(body)
 
     @app.view(briefs.VIEW)
-    def author_form(ack,body,view):
+    def author_form(ack, body, view):
         ack()
-        briefs.submit(bot,(body.get("user") or {}).get("id",""),view)
+        briefs.submit(bot, (body.get("user") or {}).get("id", ""), view)
 
     @app.view(feedback.VIEW)
     def typed(ack, body, view):

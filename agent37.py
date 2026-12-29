@@ -191,7 +191,7 @@ def build(expected):
     existing = request("GET", f"{API}/templates/{TEMPLATE}", missing=True)
     print("Existing image revision:", existing and existing.get("revision"))
     created = request("POST", f"{API}/template-builds", {"name": TEMPLATE, "size_bytes": len(payload)},
-                      idempotency="neatcontent-" + digest)
+                      idempotency=f"neatcontent-{digest}-{int(time.time())}")  # the same files again after a failed build is a new build
     print("Build", created["id"], flush=True)
     request("PUT", created["upload_url"], payload)
     resource = f"{API}/template-builds/{created['id']}"
@@ -290,6 +290,11 @@ def read_secrets(path=SECRETS):
             continue
         name, _, value = line.partition("=")
         name, value = name.strip(), value.strip().strip('"').strip("'")
+        if name == "NEATCONTENT_MCP_PORT":
+            require(re.fullmatch(r"[0-9]{4,5}", value) and 1024 <= int(value) <= 65535,
+                    "Use a loopback MCP port between 1024 and 65535.")
+            values[name] = value
+            continue
         require(name in SLACK_KEYS or name in MEDIA_KEYS or name in FEATURE_KEYS,
                 f"Unexpected name in {path.name} (line not shown). Allowed: {', '.join([*SLACK_KEYS, *MEDIA_KEYS, *sorted(FEATURE_KEYS)])}")
         if name in FEATURE_KEYS:
@@ -301,6 +306,8 @@ def read_secrets(path=SECRETS):
                           ("ROUTER", "SUGGESTIONS"), ("WATCH", "SUGGESTIONS")):
         if values.get("NEATCONTENT_" + child) == "1":
             require(values.get("NEATCONTENT_" + parent) == "1", f"{child} requires {parent}.")
+    if "NEATCONTENT_MCP_PORT" in values:
+        require(values.get("NEATCONTENT_ENGINE") == "1", "The writing MCP requires ENGINE.")
     if values.get("NEATCONTENT_WATCH") == "1":
         require(values.get("FIRECRAWL_API_KEY"), "WATCH requires the public profile provider.")
     for name, prefix in SLACK_KEYS.items():

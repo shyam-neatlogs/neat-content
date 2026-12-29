@@ -103,6 +103,9 @@ def choose(bot, user, item, topic, stamp):
             "--tools",
             "",
             "--strict-mcp-config",
+            "--no-session-persistence",
+            "--settings",
+            json.dumps(jobs.settings(folder, bot.home)),
             "--max-turns",
             "1",
         ]

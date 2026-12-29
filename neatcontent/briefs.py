@@ -151,7 +151,13 @@ def outcome(bot, user, text):
             bot.store,
             user,
             "record_outcome",
-            dict(url=item[1], kind=kind, window=window, impressions=int(impressions), useful_replies=int(replies)),
+            {
+                "url": item[1],
+                "kind": kind,
+                "window": window,
+                "impressions": int(impressions),
+                "useful_replies": int(replies),
+            },
         )
     except ValueError:
         bot.client.chat_postMessage(
@@ -201,6 +207,25 @@ def intercept(bot, event, quiet):
     lower = text.lower()
     analysis = ANALYZE.match(text)
     snapshot = lower.startswith("record outcome:")
+    if lower == "content help":
+        lines = [
+            "*Neat Content · private writing guide*",
+            "• *Learn my voice* lets you choose your own posts. No posts? Send `My work: topic | one sentence in your words` and review what I should remember.",
+            "• *My voice* shows saved preferences. Try *New post* for a guided draft or *Quick drafts* to skip the form.",
+            "• Revise in the same thread. Approve the draft, then decide which suggestions I should remember.",
+            "• Paste your own redacted writing after `Analyze reply:`, `Analyze DM:` or `Analyze post:`.",
+            "• Send `Record outcome: public URL | orig | 24h | 500 | 3` for 500 impressions and 3 useful replies. *My writing report* summarizes these.",
+            "• Ask me to make a video to start a film plan.",
+        ]
+        if suggestions.enabled():
+            lines += [
+                "• `Follow topics: reliability, evals` for suggestions. *Follow team updates* includes broad updates. *Stop suggestions* cancels both.",
+                "• `Share post: public URL | summary` previews a match. I wait for confirmation. I never post for you.",
+            ]
+            if suggestions.watch_enabled() and suggestions.registered(user):
+                lines.append("• *Watch my posts* offers optional profile checks. *Stop watching* turns them off.")
+        bot.client.chat_postMessage(channel=user, text="\n".join(lines))
+        return True
     if analysis or snapshot or lower in ("my writing report", "quick drafts", "guided drafts"):
         if not private:
             bot.whisper(channel, event["ts"], user, "Use this in a private DM.")

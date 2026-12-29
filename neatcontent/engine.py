@@ -47,8 +47,8 @@ def init(store):
     from . import briefs, outcomes, suggestions
 
     store.run(lambda db: db.executescript(SCHEMA + outcomes.SCHEMA + suggestions.SCHEMA + briefs.SCHEMA))
-    store.add_column("stories","detected","integer default 0")
-    store.add_column("stories","audience","text default 'topics'")
+    store.add_column("stories", "detected", "integer default 0")
+    store.add_column("stories", "audience", "text default 'topics'")
     store.add_column("voice_reviews", "accepted", "real")
 
 

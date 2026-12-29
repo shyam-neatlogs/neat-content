@@ -4,6 +4,7 @@ import json
 import os
 import tempfile
 import unittest
+from datetime import UTC
 from pathlib import Path
 from unittest.mock import patch
 
@@ -36,7 +37,18 @@ class Team(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.slack = Slack()
-        self.bot = app.Bot(self.slack, Path(tmp.name), writer(["a calendar check"]))
+        import subprocess
+
+        draft = writer(["a calendar check"])
+
+        def respond(cmd, **kwargs):
+            if cmd[cmd.index("--tools") + 1] == "":
+                draft.seen.append(cmd)
+                return subprocess.CompletedProcess(cmd, 0, json.dumps({"result": "One edit for clarity."}))
+            return draft(cmd, **kwargs)
+
+        respond.seen = draft.seen
+        self.bot = app.Bot(self.slack, Path(tmp.name), respond)
         self.n = 0
 
     def send(self, text, user="U1", channel="D1", **extra):
@@ -279,10 +291,24 @@ class Team(unittest.TestCase):
         from tests.test_film import VOICES, planner
 
         (Path(self.bot.home) / "voices.json").write_text(json.dumps(VOICES))
-        self.bot.runner = planner()
+        import subprocess
+
+        plan = planner()
+        calls = []
+
+        def helper(cmd, cwd, **kw):
+            if Path(cwd).name == "scout":
+                calls.append("scout")
+                return subprocess.CompletedProcess(
+                    cmd, 0, json.dumps({"result": '{"facts":[],"screens":[],"missing":""}'})
+                )
+            return plan(cmd, cwd, **kw)
+
+        self.bot.runner = helper
         self.send("Make a film about our new post")
         self.assertTrue(self.bot.work_one().ok)
         self.assertTrue(self.bot.films.empty())
+        self.assertEqual(calls, ["scout"])
         press = click(self.slack, film.MAKE, thread="102.1")
         press["channel"]["id"] = "D1"
         film.on_press(self.bot, press)
@@ -292,6 +318,7 @@ class Team(unittest.TestCase):
         self.submit(form, purpose="technical", platform="x", source="Our video shows a fragile reply parser.")
         self.assertTrue(self.bot.work_one().ok)
         self.assertEqual(self.bot.films.qsize(), 1)
+        self.assertEqual(len(self.bot.runner.seen), 1)
         turns = self.bot.store.rows("select format from writing_turns where user='U1'")
         self.assertEqual([r["format"] for r in turns], ["orig"])
 
@@ -384,3 +411,71 @@ class Team(unittest.TestCase):
         self.assertEqual(
             routing.context(self.bot, "U3", "x", "Calendar")["history"]["reply"]["related_samples"], 0
         )
+
+    def test_modal_revisions_remember_one_reviewed_habit_across_posts(self):
+        from neatcontent import feedback, mcp
+
+        self.bot.runner = writer(
+            ["We fixed the parser.", "The parser broke.", "One date broke the parser.", "A single date broke it."]
+        )
+        form = self.form()
+        self.submit(form, source="Parser bug", purpose="technical", platform="x", scope="topics")
+        thread = self.bot.queue.queue[0].thread
+        self.bot.work_one()
+        for request in ["Lead with the failure", "Say it was a date", "Shorter just this time"]:
+            self.send(request, thread_ts=thread)
+            self.bot.work_one()
+        body = click(self.slack, feedback.APPROVE, thread=thread)
+        body["channel"]["id"] = "D1"
+        self.bot.on_feedback(body)
+        self.assertIn("3 revisions", str(self.slack.calls))
+        self.assertEqual(sum("neatcontent_learn_brief_link" in str(kw) for _, kw in self.slack.calls), 1)
+        self.press("neatcontent_learn_accept")
+        memory = mcp.Api(self.bot).call("U1", "get_voice_context", {"platform": "x", "kind": "orig"})["voice"]
+        self.assertIn("Lead with the failure", memory)
+        self.assertNotIn("Shorter", memory)
+
+    def test_help_shows_opt_in_and_does_not_invoke_writer(self):
+        self.send("Content help")
+        self.assertTrue(self.bot.queue.empty())
+        for name in ("Learn my voice", "New post", "Follow topics", "Analyze reply", "Stop suggestions"):
+            self.assertIn(name, self.slack.calls[-1][1]["text"])
+
+    def test_analysis_never_becomes_a_voice_command(self):
+        self.send("Analyze DM: Can you give me the specs?")
+        self.bot.work_one()
+        cmd = self.bot.runner.seen[-1]
+        self.assertEqual(cmd[cmd.index("--tools") + 1], "")
+        self.assertNotIn("--append-system-prompt", cmd)
+
+    def test_first_poll_handles_provider_timestamps_and_transient_failures(self):
+        from datetime import datetime
+        from unittest.mock import Mock
+
+        dt = datetime.now(UTC)
+
+        def read(number):
+            return learn.from_x(
+                [
+                    {
+                        "id": str(number),
+                        "handle": "owner",
+                        "createdAt": dt.strftime("%a %b %d %H:%M:%S +0000 %Y"),
+                        "text": "The calendar now respects time zones",
+                    }
+                ],
+                "owner",
+            )
+
+        with (
+            patch.object(learn, "people", return_value={"U1": {"x": "owner"}}),
+            patch.dict(os.environ, FIRECRAWL_API_KEY="fake"),
+        ):
+            self.bot.fetch_posts = Mock(side_effect=[([], ["X"]), (read(1), []), (read(2), [])])
+            self.send("Watch my posts")
+            self.press(s.WATCH)
+            for stamp in (100000, 110000, 120000):
+                s.poll(self.bot, stamp)
+            cards = [kw for name, kw in self.slack.calls if s.SHARE in str(kw)]
+            self.assertEqual(len(cards), 1)
+            self.assertIn("/status/2", str(cards[0]))

@@ -145,6 +145,14 @@ class SecretsTest(unittest.TestCase):
             with self.assertRaises(SystemExit):
                 agent37.read_secrets(self.path)
 
+    def test_mcp_port_is_optional_and_loopback_only(self):
+        self.write(self.GOOD + "NEATCONTENT_ENGINE=1\nNEATCONTENT_MCP_PORT=8844")
+        self.assertEqual(agent37.read_secrets(self.path)["NEATCONTENT_MCP_PORT"], "8844")
+        for port in ("0", "65536", "0.0.0.0:8844"):
+            self.write(self.GOOD + "NEATCONTENT_ENGINE=1\nNEATCONTENT_MCP_PORT=" + port)
+            with self.assertRaises(SystemExit):
+                agent37.read_secrets(self.path)
+
     def test_reads_a_private_file(self):
         self.write(self.GOOD)
         self.assertEqual(sorted(agent37.read_secrets(self.path)),

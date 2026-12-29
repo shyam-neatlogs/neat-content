@@ -77,6 +77,12 @@ def someone_elses(user: str, links: dict) -> bool:
 
 # ---- posts --------------------------------------------------------------------------------
 def post(platform: str, date: str, text: str, url: str = "", kind: str = "orig", likes=0, quoted: str = "", ident: str = "") -> dict:
+    if platform == "x" and date and not str(date)[:4].isdigit():
+        from email.utils import parsedate_to_datetime
+        try:
+            date = parsedate_to_datetime(str(date)).astimezone(datetime.timezone.utc).date().isoformat()
+        except (ValueError, TypeError, OverflowError):
+            pass  # undated rows cannot trigger a notification
     text = re.sub(r"\s*https://t\.co/\w+\s*$", "", html.unescape(text or "")).strip()
     return {"platform": platform, "date": (date or personas.today())[:10], "kind": kind, "likes": int(likes or 0), "text": text,
             "quoted": html.unescape(quoted or "").strip(), "url": url,
@@ -413,7 +419,7 @@ def on_press(bot, body: dict) -> None:
         return
     if engine.enabled() and aid.startswith("neatcontent_learn_brief_"):
         from . import briefs
-        briefs.open_view(bot,user,channel,thread,aid,rest,body.get("trigger_id",""))
+        briefs.open_view(bot, user, channel, thread, aid, rest, body.get("trigger_id", ""))
         return
     name = bot.name_of(user)
 

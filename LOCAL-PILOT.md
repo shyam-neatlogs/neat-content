@@ -1,5 +1,7 @@
 # Try the writing engine locally
 
+See [Neat Content in Slack](TEAM-PILOT.md) for the private brief, profile, analysis, publishing and teammate flows.
+
 The pilot uses Claude Code, one local identity and the existing drafting worker. No Slack listener, Slack credentials or Agent 37 access are needed. Real drafts and the sandbox check use your Claude account. The Python test suite uses fake Slack and scripted drafts.
 
 ## Run a first post
