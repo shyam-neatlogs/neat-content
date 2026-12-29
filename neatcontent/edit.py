@@ -295,7 +295,9 @@ def whole_words(screen: Path, look: list[list[float]]) -> list[list[float]]:
         flat = lambda box: (lambda low, high: high - low < 40)(*band.crop(box).getextrema())
         rows = [r for r in range(band.height) if not flat((0, r, band.width, r + 1))]
         ink = [not flat((c, 0, c + 1, band.height)) for c in range(band.width)]
-        space = max((rows[-1] - rows[0] + 1) * 0.14, 3) if rows else 0
+        # Instrument Sans can leave 5–6px between letters at 30px ink height
+        # with RAQM shaping. Keep those gaps inside the word on Linux too.
+        space = max((rows[-1] - rows[0] + 1) * 0.21, 3) if rows else 0
         words, start = [], None  # [first column, last column + 1] of every word
         for c, on in enumerate(ink + [False]):
             if on and start is None:

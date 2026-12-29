@@ -406,6 +406,24 @@ class CrewTests(Base):
         told = [json.loads(line)["micro"] for line in (self.home / "p.jsonl").read_text().splitlines()][::2]
         self.assertEqual(told, ["Look at our real product screens", "Read a video skill", "Read an earlier version"])
 
+    def test_highlight_keeps_widely_spaced_letters_together(self):
+        from PIL import Image, ImageDraw
+        # The same font has slightly different spacing under FreeType and RAQM.
+        # Model two six-letter words, 30px high, with 5px tracking and a 10px space.
+        img = Image.new("L", (1600, 900), "white")
+        pen = ImageDraw.Draw(img)
+        for start in (100, 225):
+            for x in range(start, start + 120, 20):
+                pen.rectangle((x, 100, x + 14, 129), fill="black")
+        screen = self.home / "spacing.png"
+        img.save(screen)
+        keep, drop = edit.whole_words(screen, [
+            [255 / 1600, 90 / 900, 85 / 1600, 50 / 900],
+            [100 / 1600, 90 / 900, 155 / 1600, 50 / 900],
+        ])
+        self.assertAlmostEqual(keep[0] * 1600, 220, delta=0.02)
+        self.assertAlmostEqual((drop[0] + drop[2]) * 1600, 220, delta=0.02)
+
     def test_a_highlight_never_cuts_a_word_and_leaves_a_card_alone(self):
         from PIL import Image, ImageDraw, ImageFont
         img = Image.new("RGB", (1600, 900), "white")
