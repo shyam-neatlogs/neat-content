@@ -428,7 +428,24 @@ def join(plan: dict, shots: list[dict], music: Path | None, folder: Path, out: P
     done = subprocess.run(cmd, capture_output=True, text=True, timeout=1500)
     if done.returncode:
         raise RuntimeError("join failed: " + done.stderr[-1500:])
-    return out
+    return louder(out)
+
+
+def louder(film: Path, goal: float = -14.0) -> Path:
+    """One pass cannot reach the goal when quiet and loud parts alternate: measure the result, then lift it under a limiter."""
+    heard = subprocess.run(["ffmpeg", "-hide_banner", "-nostats", "-i", str(film), "-vn", "-af", "ebur128", "-f", "null", "-"], capture_output=True, text=True).stderr
+    now = re.findall(r"I:\s+(-?[\d.]+) LUFS", heard)
+    if not now or not 0.5 < goal - float(now[-1]) < 20:
+        return film
+    part = film.with_name("louder-" + film.name)
+    done = subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", str(film), "-c:v", "copy", "-af",
+                           f"volume={goal - float(now[-1]):.2f}dB,aresample=192000,alimiter=limit=0.8:attack=3:release=80:level=false,aresample=48000",
+                           "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", str(part)], capture_output=True, text=True)
+    if done.returncode:
+        log.warning("kept the quieter sound: %s", done.stderr[-300:])
+        part.unlink(missing_ok=True)
+        return film
+    return part.replace(film)
 
 
 def timeline(plan: dict, parts: dict) -> list[dict]:

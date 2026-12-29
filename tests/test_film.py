@@ -66,6 +66,8 @@ class FilmTests(unittest.TestCase):
         for a, b in zip(shots, shots[1:]):
             self.assertEqual(a["to"], b["from"])
         self.assertGreaterEqual(shots[1]["seconds"], 5)  # 12 words do not fit in one second
+        said = self.plan(shots=[{**PLAN["shots"][1], "line": "Our agent's rude. One line, I'm gone."}] * 2)
+        self.assertEqual(said["shots"][0]["seconds"], 4)  # measured: 3.4 to 3.8 seconds; the plan must not promise less
 
     def test_only_agreed_voices_and_only_files_from_the_thread(self):
         plan = self.plan()

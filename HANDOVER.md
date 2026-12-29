@@ -52,7 +52,7 @@ Contents: 1 Start here · 2 Status · 3 What to do next · 4 What you can do fro
 | Blind test | Sheet ready | **Ajay's picks not collected, so there is no result yet** |
 | Server (Agent 37) | Running the bot | Claude signed in, checks passed, connected over Socket Mode |
 | Teach it my voice (from the person's own posts) | Built, **not on the server yet** | Shyam's folder made from 19 real posts, $0.035 |
-| Films: plan, storyboard, film | Built, **not on the server yet** | One 30 s film made through the same code on Shyam's Mac |
+| Films: plan, storyboard, film | Built, **not on the server yet** | One 36 s film made through the same code on Shyam's Mac: plan 53 s and $0.27, film 4 min 28 s |
 | Interview, analytics, improver, recommender, PR demo plugin | **Not built** | Later phases in the spec |
 
 Tests: 184 pass on a Mac (29 Dec, evening). On the server 138 pass and 1 file is skipped (`test_deploy`, which needs the repo).

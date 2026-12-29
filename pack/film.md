@@ -18,7 +18,8 @@ you assumed. Never paste the shots into your message.
 ## The shots
 - 30 seconds unless they ask for another length, 60 at most. 8 to 12 shots for 30 seconds.
 - 2 to 4 seconds a shot. Never the same framing twice in a row: wide, close-up, over the shoulder, top-down, low angle.
-- About 2.5 spoken words a second. A 3-second shot holds 7 words. Lines are how people talk: short, broken, funny.
+- Acted lines are slow: a line takes its words divided by 2.3, plus 0.9 seconds. 3 words need 2.5 seconds, 5 words 3, 7 words 4. Write shot
+  lengths that hold the line, and make all shots add up to the length they asked for: fewer shots, not faster talking. Lines are how people talk: short, broken, funny.
 - One speaker per shot. Shots with nobody speaking carry the action; use one every three or four shots.
 - `see` is what a person would see on a phone with the sound off: who, where, what they do, their face, the light. Two
   sentences. Say what CHANGES during the shot. No abstract words ("shows the frustration of debugging"); say what frustration

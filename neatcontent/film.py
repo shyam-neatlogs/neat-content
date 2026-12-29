@@ -26,7 +26,7 @@ MAKE, REDRAW = "neatcontent_film_make", "neatcontent_film_draw"
 PATTERN = r"^neatcontent_film_"
 KINDS = ("draw", "film")  # jobs that wait in the film line, not in the line for drafts
 MAX_SECONDS, MAX_SHOTS = 60, 24
-WORDS_A_SECOND = 2.6
+WORDS_A_SECOND, BREATH = 2.3, 0.9  # measured on nine acted lines: 29.0 s real, 29.7 s by this rule
 
 
 # ---- the plan ---------------------------------------------------------------------------------
@@ -77,9 +77,9 @@ def read(path: Path, allowed: dict, folder: Path | None = None) -> dict | None:
             seconds = float(s.get("seconds") or 3)
         except (TypeError, ValueError):
             seconds = 3.0
-        need = len(line.split()) / WORDS_A_SECOND + 0.4 if line else 0
+        need = len(line.split()) / WORDS_A_SECOND + BREATH if line else 0
         seconds = round(min(max(seconds if math.isfinite(seconds) else 3, need, 1.2), 8) * 2) / 2
-        if at + seconds > MAX_SECONDS + 3:
+        if at + seconds > MAX_SECONDS + 15:  # a little over is better than a story without its end
             break
         shots.append({"n": len(shots) + 1, "from": at, "to": at + seconds, "seconds": seconds, "kind": kind, "see": words(s["see"], 600),
                       "camera": words(s.get("camera"), 120), "who": who if line else "", "line": line, "how": words(s.get("how"), 60) if line else "",
