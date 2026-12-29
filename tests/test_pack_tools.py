@@ -134,6 +134,21 @@ class PersonaTests(unittest.TestCase):
         picked = voice.pick(self.folder, "x", topic="reading traces with claude", n=2)
         self.assertEqual([s["id"] for s in picked], ["222", "444"])
 
+    def test_rare_topic_words_count_more_than_common_ones(self):
+        folder = self.folder / "samples" / "x"
+        for i in range(6):  # "traces" is everywhere in this person's posts, "pricing" is rare
+            (folder / f"2026-11-0{i + 1}-9{i}.md").write_text(
+                f"---\nplatform: x\nkind: orig\ndate: 2026-11-0{i + 1}\nwords: 5\nlikes: {900 + i}\n---\ntraces traces everywhere number {i}\n")
+        (folder / "2026-11-09-77.md").write_text(
+            "---\nplatform: x\nkind: orig\ndate: 2026-11-09\nwords: 6\nlikes: 1\n---\nour pricing page is a mess\n")
+        picked = voice.pick(self.folder, "x", topic="traces and pricing", n=1)
+        self.assertEqual(picked[0]["id"], "77")
+
+    def test_a_quote_post_on_the_topic_is_a_sample_too(self):
+        picked = voice.pick(self.folder, "x", topic="just use neatlogs", n=3)
+        self.assertEqual(picked[0]["id"], "333")
+        self.assertEqual({s["kind"] for s in picked[1:]}, {"orig"})  # the fill is originals only
+
     def test_voice_show_prints_persona_stats_rules_and_samples(self):
         (self.folder / "rules.md").write_text("- Never use emojis.\n")
         text = voice.show(self.folder, "x", topic="", n=2)

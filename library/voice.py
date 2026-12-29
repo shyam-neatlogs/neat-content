@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import os
 import re
 import sys
@@ -47,13 +48,20 @@ def samples(folder: Path, platform: str, kind: str = "orig") -> list[dict]:
 
 
 def pick(folder: Path, platform: str, topic: str = "", n: int = 5, kind: str = "orig", long: bool = False) -> list[dict]:
-    """Up to two posts closest to the topic, then the best-liked of the rest. Long form picks long posts."""
+    """Up to two posts closest to the topic (rare words count more; a quote post counts too), then
+    the best-liked originals. Long form picks long posts."""
     pool = samples(folder, platform, kind)
     if long:
         pool = [s for s in pool if s.get("words", 0) >= 80] or pool
+    near = pool + (samples(folder, platform, "quote") if kind == "orig" and not long else [])
+    bags = {id(s): words(s["text"]) for s in near}
+    seen: dict[str, int] = {}
+    for bag in bags.values():
+        for w in bag:
+            seen[w] = seen.get(w, 0) + 1
     want = words(topic)
-    scored = sorted(pool, key=lambda s: (-len(want & words(s["text"])), -s.get("likes", 0)))
-    close = [s for s in scored if want & words(s["text"])][:2] if want else []
+    score = lambda s: sum(math.log(1 + len(near) / seen[w]) for w in want & bags[id(s)])
+    close = sorted((s for s in near if want & bags[id(s)]), key=lambda s: (-score(s), -s.get("likes", 0)))[:2]
     rest = sorted((s for s in pool if s not in close), key=lambda s: -s.get("likes", 0))
     return (close + rest)[:n]
 
