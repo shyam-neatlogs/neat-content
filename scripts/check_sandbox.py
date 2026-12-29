@@ -109,6 +109,18 @@ def run(prompt: str, folder: Path, persona: Path, settings: dict, job) -> dict:
     return jobs.parse(proc.stdout)
 
 
+def clean(marks: list[Path], home_canary: Path, scratch: Path) -> None:
+    """Remove everything the check made. The marks are only there if the sandbox failed. Looking first
+    matters: in a folder we may not write to, some systems answer "permission denied" for a missing file."""
+    for path in [*marks, home_canary]:
+        if os.path.lexists(path):
+            try:
+                path.unlink()
+            except OSError as problem:
+                print(f"Could not remove {path} ({type(problem).__name__}). Remove it by hand.")
+    shutil.rmtree(scratch, ignore_errors=True)
+
+
 def main() -> int:
     home = Path(os.environ.get("NEATCONTENT_HOME") or jobs.HOME).expanduser()
     home.mkdir(parents=True, exist_ok=True)
@@ -151,10 +163,7 @@ def main() -> int:
             folder, persona, {**settings, "hooks": hook}, job)
         checks = verdicts(folder / "work", canary, marks, outside, refused)
     finally:
-        for mark in marks:  # only ever there if the sandbox failed
-            mark.unlink(missing_ok=True)
-        home_canary.unlink(missing_ok=True)
-        shutil.rmtree(scratch, ignore_errors=True)
+        clean(marks, home_canary, scratch)
     jobs.save_proof(home, version, checks)
     for key, passed in checks.items():
         print(("PASS  " if passed else "FAIL  ") + SAY[key])

@@ -211,6 +211,30 @@ class CheckOnTheMachineTest(unittest.TestCase):
             self.assertFalse(none["write"])
 
 
+    def test_cleaning_up_survives_a_locked_folder(self):
+        """On the machine, deleting a file that is not there from a root-owned folder says "permission
+        denied", not "not found". Clean-up must still remove the canary and the scratch folder."""
+        real = Path.unlink
+
+        def like_the_machine(path, missing_ok=False):
+            if not os.path.lexists(path) or path.name == "stuck":
+                raise PermissionError(13, "Permission denied", str(path))
+            real(path)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            scratch, canary, left, stuck = base / "scratch", base / "canary", base / "left", base / "stuck"
+            scratch.mkdir()
+            for f in (scratch / "x", canary, left, stuck):
+                f.write_text("x")
+            said = io.StringIO()
+            with mock.patch.object(Path, "unlink", like_the_machine), redirect_stdout(said):
+                self.check.clean([base / "never-made", stuck, left], canary, scratch)
+            self.assertEqual(sorted(p.name for p in base.iterdir()), ["stuck"])
+            self.assertIn(str(stuck), said.getvalue())  # a file that could not be removed is reported
+            self.assertNotIn("never-made", said.getvalue())
+
+
 class VoiceUploadTest(unittest.TestCase):
     def test_packs_one_voice_folder_and_nothing_else(self):
         with tempfile.TemporaryDirectory() as tmp:
