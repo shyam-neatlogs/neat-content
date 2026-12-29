@@ -5,8 +5,8 @@ Repo: `github.com/shyam-neatlogs/neat-content` (private), branch `build/hackatho
 Read this file first, then `README.md` for setup detail. Where they disagree with the code, the code wins.
 
 **In one line:** a Slack bot, plus an MCP server, that writes posts, blogs and scripts in the voice of the
-person who asked. It is built and tested. It has never run in real Slack, because the Slack app does not
-exist yet.
+person who asked. It is built, tested and connected to Slack since 29 Dec, 10:55 IST. The first real request is
+still to be tried.
 
 **Deadline:** hackathon judging is Wed 30 Dec 2026, after 3 pm IST. Score: impact 50% (wants a before/after
 number), production readiness 30%, goal met 20%.
@@ -40,7 +40,7 @@ Contents: 1 Start here · 2 Status · 3 What to do next · 4 What you can do fro
 
 | Part | State | Proof |
 |---|---|---|
-| Slack listener, queue, threads, restart safety | Built | Unit tests with a fake Slack. **Never run in real Slack** |
+| Slack listener, queue, threads, restart safety | Built, connected | Live connection from the server. **No real request handled yet** |
 | Drafting in a person's voice | Built and working | Real runs in the console: about 11 s and $0.06 to $0.08 a draft |
 | Lock-down of each run | Built and proven | Real sandbox check: 8 of 8 on Shyam's Mac and on the server |
 | Company pack and platform rules | Built | X, LinkedIn, blog. Read from sources on 28 Dec 2026 |
@@ -48,7 +48,7 @@ Contents: 1 Start here · 2 Status · 3 What to do next · 4 What you can do fro
 | Buttons, remembered rules, learning from edits | Built | Unit tests and console runs. Never pressed in real Slack |
 | MCP server | Built, same machine only | Used from a real Claude Code client on Shyam's Mac |
 | Blind test | Sheet ready | **Ajay's picks not collected, so there is no result yet** |
-| Server (Agent 37) | Running, waiting for Slack tokens | Claude signed in, checks passed, listener retries by itself |
+| Server (Agent 37) | Running the bot | Claude signed in, checks passed, connected over Socket Mode |
 | Video | **Not built** | Chromium and ffmpeg are in the server image, nothing uses them |
 | Interview, analytics, improver, recommender, PR demo plugin | **Not built** | Later phases in the spec |
 
@@ -56,7 +56,11 @@ Tests: 160 pass on a Mac. On the server 138 pass and 1 file is skipped (`test_de
 
 ## 3. What to do next, in order
 
-### Task 1. Run it in real Slack (blocked on a person: the Slack app)
+### Task 1. Test it in real Slack
+
+**Steps 1 to 4 below are done (29 Dec): app `A0D0MDJGVN1`, bot user `U0D1M4UPKJL`, installed in Neatlogs, tokens on
+Shyam's Mac and on the server, where the listener runs. Do not create a second app, and do not start a listener on a
+laptop with these tokens.** What is left is step 5 and the test table. The steps stay here in case it has to be redone.
 
 This is the most important task. Nothing else shows the bot to a judge.
 
@@ -172,7 +176,7 @@ Only on Shyam's Mac, and deliberately not in git:
 
 - `~/neat-content/data/`: voices, held-out posts, blind tests, sessions, the feedback database.
 - `~/neat-content/research/`: ten research notes with sources (01 to 10). The spec is built on these.
-- `~/.config/secrets/neat-content/slack.env`: Slack tokens. **Both are empty on 29 Dec.**
+- `~/.config/secrets/neat-content/slack.env`: Slack tokens, both filled and working.
 - The Agent 37 workspace key, a private file. Its path goes in `AGENT37_KEY_FILE`.
 
 The agreed spec is a Claude doc, "neat-content: content engine spec":
@@ -359,8 +363,8 @@ Main settings (environment): `NEATCONTENT_HOME`, `NEATCONTENT_MODEL` (use `sonne
 | Image | `neat-content@3`, built from commit `f4fae83`. **Never move to revision 2: it is older code** |
 | Network | Out to Slack and Claude hosts only. No public port |
 | Claude | Signed in on a Team plan |
-| On it | Ajay's voice folder, a passing sandbox check, no Slack tokens |
-| Now | `boot/start.sh` tries the listener about once a minute and logs `SLACK_BOT_TOKEN is not set`. Expected |
+| On it | Ajay's voice folder, a passing sandbox check, the Slack tokens |
+| Now | `boot/start.sh` keeps the listener running. A healthy log ends with `Bolt app is running!` |
 
 Run from the repo folder on Shyam's Mac, with `AGENT37_KEY_FILE` set. `python3 -IB agent37.py --help` lists
 everything. An agent has no terminal to answer in, so steps that ask for a word take `--yes WORD`.
@@ -381,7 +385,7 @@ Wait for one build to finish before starting another. Two at once is how revisio
 
 ## 9. Known gaps
 
-Blocking the demo: no Slack app (Task 1), no result from Ajay (Task 2), no before/after number (Task 3).
+Blocking the demo: no real Slack test yet (Task 1), no result from Ajay (Task 2), no before/after number (Task 3).
 
 Worth fixing if there is time: one job at a time · the working folder is per thread, while the spec wanted one per
 thread and person · no spend cap · consent for Ajay's voice still "pending" · the
