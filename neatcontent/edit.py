@@ -145,16 +145,18 @@ S.forEach((s,i)=>{
   const m='#m'+i, n=S[i+1], end=s.at+s.dur;
   if(s.hide){ if(s.at) tl.set(m,{visibility:'hidden'},0); tl.set(m,{visibility:'visible'},s.at); tl.set(m,{visibility:'hidden'},end); }
   if(s.enter==='whip') tl.fromTo(m,{xPercent:11,scale:1.26,filter:'blur(22px)'},{xPercent:0,scale:1,filter:'blur(0px)',duration:.34,ease:'power4.out'},s.at);
-  if(s.enter==='push') tl.fromTo(m,{scale:1.22,filter:'blur(12px)'},{scale:1,filter:'blur(0px)',duration:.4,ease:'power4.out'},s.at);
+  if(s.enter==='push'&&!s.page) tl.fromTo(m,{scale:1.22,filter:'blur(12px)'},{scale:1,filter:'blur(0px)',duration:.4,ease:'power4.out'},s.at);
   if(n&&n.enter==='whip') tl.fromTo(m,{xPercent:0,scale:1,filter:'blur(0px)'},{xPercent:-11,scale:1.26,filter:'blur(20px)',duration:.15,ease:'power3.in',immediateRender:false},end-.15);
   if(n&&n.enter==='push') tl.fromTo(m,{scale:1,filter:'blur(0px)'},{scale:1.5,filter:'blur(12px)',duration:.17,ease:'power3.in',immediateRender:false},end-.17);
   if(s.enter==='flash') tl.fromTo('#flash',{opacity:.9},{opacity:0,duration:.3,ease:'power2.out',immediateRender:false},s.at);
-  if(n&&n.enter==='dip'){tl.set('#dip',{opacity:.5},end-3*F);tl.set('#dip',{opacity:0},end);}
+  if(n&&n.enter==='dip'){tl.fromTo('#dip',{opacity:0},{opacity:1,duration:.3,ease:'power2.in',immediateRender:false},end-.3);tl.fromTo('#dip',{opacity:1},{opacity:0,duration:.35,ease:'power2.out',immediateRender:false},end);}
   if(s.punch) tl.set('#in'+i,{scale:1.24},s.at+s.punch);
   if(s.still) tl.fromTo('#in'+i,{scale:1.02},{scale:1.1,duration:s.dur,ease:'none'},s.at);
   if(s.page){
     const p='#p'+i; let prev=s.page.rest;
-    tl.fromTo(p,{x:prev.x+s.page.w*.05,y:prev.y+60,scale:prev.z*.93,rotationY:-15,rotationX:7},{x:prev.x,y:prev.y,scale:prev.z,rotationY:-5,rotationX:2.5,duration:.7,ease:'expo.out'},s.at);
+    if(s.page.flat) tl.set(p,{x:prev.x,y:prev.y,scale:prev.z,rotationX:0,rotationY:0},s.at);
+    else if(s.enter==='push') tl.fromTo(p,{x:prev.x+s.page.w*.15,y:prev.y+s.page.h*.15,scale:prev.z*.7},{x:prev.x,y:prev.y,scale:prev.z,duration:.42,ease:'power4.out'},s.at);
+    else tl.fromTo(p,{x:prev.x+s.page.w*.05,y:prev.y+60,scale:prev.z*.93,rotationY:-15,rotationX:7},{x:prev.x,y:prev.y,scale:prev.z,rotationY:-5,rotationX:2.5,duration:.7,ease:'expo.out'},s.at);
     s.page.looks.forEach((l,k)=>{
       tl.to(p,{x:l.x,y:l.y,scale:l.z,rotationY:0,rotationX:0,duration:l.move,ease:'power3.inOut'},l.t);
       tl.to('#sp'+i+'-'+k,{opacity:1,duration:.25,ease:'power2.out'},l.t+l.move-.12);
@@ -164,15 +166,15 @@ S.forEach((s,i)=>{
     const c=s.page.cursor;
     if(c){ tl.set('#c'+i,{x:c.x0,y:c.y0,scale:c.size},s.at);
       tl.to('#c'+i,{x:c.x,y:c.y,duration:c.move,ease:'power3.inOut'},c.t);
-      tl.to('#c'+i,{scale:c.size*.8,duration:.07,ease:'power2.out'},c.click); tl.to('#c'+i,{scale:c.size,duration:.22,ease:'back.out(2)'},c.click+.07);
-      tl.to(p,{scale:c.z*.988,duration:.07,ease:'power2.out'},c.click); tl.to(p,{scale:c.z,duration:.3,ease:'power3.out'},c.click+.07); }
+      if(c.click){ tl.to('#c'+i,{scale:c.size*.8,duration:.07,ease:'power2.out'},c.click); tl.to('#c'+i,{scale:c.size,duration:.22,ease:'back.out(2)'},c.click+.07);
+      tl.to(p,{scale:c.z*.988,duration:.07,ease:'power2.out'},c.click); tl.to(p,{scale:c.z,duration:.3,ease:'power3.out'},c.click+.07); } }
   }
-  if(s.card) words('k'+i,s.at+.02,.075,{scale:1.28,filter:'blur(12px)'});
-  if(s.big) words('b'+i,s.at+.12,.07,{scale:1.35,filter:'blur(10px)'});
+  if(s.card&&i) words('k'+i,s.at+.02,.075,{scale:1.28,filter:'blur(12px)'});
+  if(s.big&&i) words('b'+i,s.at+.12,.07,{scale:1.35,filter:'blur(10px)'});
   if(s.name) { tl.fromTo('#n'+i+' div',{yPercent:104},{yPercent:0,duration:.42,ease:'expo.out'},s.at+.25); tl.to('#n'+i+' div',{yPercent:104,duration:.22,ease:'power3.in',immediateRender:false},s.at+s.name-.22); }
   if(s.score){ s.score.forEach((r,k)=>{ tl.fromTo('#r'+i+'-'+k,{opacity:0,y:40},{opacity:1,y:0,duration:.3,ease:'expo.out'},r.t-.12);
       const e=document.querySelector('#v'+i+'-'+k); if(!e) return;
-      for(let q=0;q<r.of;q++){ if(q<r.got) tl.fromTo('#x'+i+'-'+k+'-'+q,{scaleY:0},{scaleY:1,duration:.16,ease:'expo.out',transformOrigin:'50% 100%'},r.t+q*r.gap); }
+      for(let q=0;q<r.of;q++){ tl.fromTo('#x'+i+'-'+k+'-'+q,{scaleY:0},{scaleY:1,duration:.16,ease:'expo.out',transformOrigin:'50% 100%'},r.t+q*r.gap); }
       const o={v:0}; tl.to(o,{v:r.got,duration:Math.max(r.got*r.gap,.05),ease:'none',onUpdate:()=>{e.textContent=Math.round(o.v)+' of '+r.of}},r.t); }); }
   if(s.last){ tl.fromTo('#e'+i+' img',{opacity:0,filter:'brightness(0) invert(1) blur(14px)'},{opacity:1,filter:'brightness(0) invert(1) blur(0px)',duration:.45,ease:'power3.out'},s.at+.05);
     tl.fromTo('#e'+i+' h2',{opacity:0,y:26},{opacity:1,y:0,duration:.45,ease:'expo.out'},s.at+.45); tl.fromTo('#e'+i+' p',{opacity:0},{opacity:1,duration:.3},s.at+.8); }
@@ -183,7 +185,7 @@ window.__timelines=window.__timelines||{}; window.__timelines.main=tl;
 """
 
 
-def page_of(shot: dict, w: int, h: int, at: float) -> dict:
+def page_of(shot: dict, w: int, h: int, at: float, before: dict | None = None) -> dict:
     """Where the camera is on a real screen: rest, then close on each place, then the click."""
     pw, ph = shot["size"]
     tall = h > w
@@ -192,11 +194,14 @@ def page_of(shot: dict, w: int, h: int, at: float) -> dict:
     if height > h * 0.86 and not tall:  # a long page starts at its top
         height = min(height, h * 1.6)
     rest = {"z": 1.0, "x": (w - rest_w) / 2 if not tall else w * 0.06, "y": max((h - height) / 2, h * 0.09)}
+    if before:  # the same page as in the shot before: the camera goes on from where it was
+        rest = {k: before[k] for k in "zxy"}
     looks, n = [], len(shot["look"])
-    first, room = 0.55, shot["dur"] - 0.55
+    first = 0.1 if before else 0.55
+    room = shot["dur"] - first
     for k, (x, y, bw, bh) in enumerate(shot["look"]):
         bx, by, bw, bh = x * rest_w, y * height, bw * rest_w, bh * height
-        z = min(w * (0.86 if tall else 0.62) / bw, h * 0.5 / bh, 4.0)
+        z = min(w * 0.86 / bw, h * 0.5 / bh, 3.0)
         z = max(z, 1.12)
         move = min(0.8, room / n * 0.4)
         # the page always covers the frame: never slide past its edge
@@ -204,14 +209,16 @@ def page_of(shot: dict, w: int, h: int, at: float) -> dict:
         left = min(max(left, w - rest_w * z), 0) if rest_w * z > w else (w - rest_w * z) / 2
         top = min(max(top, h - height * z), 0) if height * z > h else (h - height * z) / 2
         looks.append({"t": snap(at + first + k * room / n), "move": round(move, 3), "z": round(z, 4), "x": round(left, 1), "y": round(top, 1), "box": [round(v, 1) for v in (bx - 8, by - 8, bw + 16, bh + 16)]})
-    out = {"w": round(rest_w), "h": round(height), "rest": rest, "looks": looks, "cursor": None}
+    out = {"w": round(rest_w), "h": round(height), "rest": rest, "looks": looks, "cursor": None, "flat": bool(before)}
     if shot.get("cursor") and looks:
         last = looks[-1]
-        x, y = last["box"][0] + last["box"][2] * 0.62, last["box"][1] + last["box"][3] * 0.6
-        arrive = last["t"] + last["move"] * 0.45
-        move = min(0.75, max(at + shot["dur"] - arrive - 0.6, 0.25))
+        x, y = last["box"][0] + last["box"][2] * (0.55 if shot.get("click") else 0.93), last["box"][1] + last["box"][3] * (0.6 if shot.get("click") else 0.86)  # beside the words, unless it clicks
+        arrive, move = last["t"] + last["move"] * 0.45, 0.75
+        if shot.get("click"):  # the click ends the shot: what comes next is what it did
+            arrive = max(arrive, at + shot["dur"] - 0.38 - move)
+        move = min(move, max(at + shot["dur"] - 0.38 - arrive, 0.25))
         out["cursor"] = {"x0": round(rest_w * 0.72), "y0": round(height * 0.82), "x": round(x, 1), "y": round(y, 1), "t": round(arrive, 3), "move": round(move, 3),
-                         "click": snap(arrive + move + 0.08), "z": last["z"], "size": round(1.15 / last["z"], 3)}
+                         "click": snap(arrive + move + 0.08) if shot.get("click") else 0, "z": last["z"], "size": round(1.15 / last["z"], 3)}
     return out
 
 
@@ -249,8 +256,12 @@ def compose(plan: dict, shots: list[dict], folder: Path) -> tuple[Path, list[tup
             cues.append(("whoosh", at))
         if d["enter"] == "flash":
             cues.append(("hit", at))
+        if s.get("music") == "off" and i and shots[i - 1].get("music") != "off":
+            cues.append(("riser", at))
         if kind == "screen":
-            d["page"] = p = page_of({**s, "dur": dur}, w, h, at)
+            last = data[-1].get("page") if data else None
+            again = last["looks"][-1] if last and last["looks"] and s["file"] == shots[i - 1].get("file") else None
+            d["page"] = p = page_of({**s, "dur": dur}, w, h, at, again)
             src = media(s["still"] if not s.get("clip") else s["clip"], i)
             film = src.endswith((".mp4", ".mov", ".webm"))
             inner = (f'<video id="v{i}" muted playsinline src="{src}" {span} data-media-start="{s.get("from_second", 0)}" data-playback-rate="{s.get("speed", 1)}" data-track-index="0"></video>'
@@ -260,7 +271,8 @@ def compose(plan: dict, shots: list[dict], folder: Path) -> tuple[Path, list[tup
             if p["cursor"]:
                 tint = "#ffb02e" if plan["cast"] and s["cursor"] == plan["cast"][0]["name"] else "#7ed0ff"
                 hand = f'<div class="cursor" id="c{i}">{CURSOR}<b style="background:{tint}">{esc(s["cursor"])}</b></div>'
-                cues.append(("click", p["cursor"]["click"]))
+                if p["cursor"]["click"]:
+                    cues.append(("click", p["cursor"]["click"]))
             whole = f'<div class="desk"><div class="page" id="p{i}" style="width:{p["w"]}px;height:{p["h"]}px;border-radius:16px">{inner}{marks}{hand}</div></div>'
             d["hide"] = film  # a recording times itself inside an untimed desk, which the timeline shows and hides
             body.append(f'<div class="stage" id="m{i}">{whole}</div>' if film else clip(whole))
@@ -273,12 +285,11 @@ def compose(plan: dict, shots: list[dict], folder: Path) -> tuple[Path, list[tup
                 begin = snap(at + 0.15 + q * max(dur * 0.32, 0.7))
                 gap = min(0.09, 0.8 / of)
                 d["score"].append({"t": begin, "got": got, "of": of, "gap": gap})
-                colour = GOOD if q else BAD
-                boxes = "".join(f'<i><u id="x{i}-{q}-{b}" style="background:{colour}"></u></i>' if b < got else "<i></i>" for b in range(of))
+                boxes = "".join(f'<i><u id="x{i}-{q}-{b}" style="background:{GOOD if b < got else BAD}"></u></i>' for b in range(of))
                 rows.append(f'<div id="r{i}-{q}" style="margin:{int(38 * k)}px 0"><p style="font-size:{int(46 * k)}px">{esc(s["score"].get(label + "_label") or label.title())}</p>'
                             f'<div class="n" id="v{i}-{q}" style="font-size:{int(size)}px;color:{ink if not q else GOOD}">{got} of {of}</div>'
                             f'<div class="boxes" style="height:{int(54 * k)}px;margin-top:{int(20 * k)}px">{boxes}</div></div>')
-                cues += [("tick", begin + b * gap) for b in range(got)] + ([("win", begin + got * gap)] if q else [])
+                cues += [("tick", begin + b * gap) for b in range(of)] + ([("win", begin + of * gap)] if q else [])
             body.append(clip(f'<div class="full" style="background:{back}"></div><div class="score">{"".join(rows)}</div>'))
         elif kind == "card":
             back, ink = TONES[s.get("tone", "dark")]
@@ -295,7 +306,7 @@ def compose(plan: dict, shots: list[dict], folder: Path) -> tuple[Path, list[tup
             film = bool(s.get("clip"))
             src = media(s["clip"] if film else s["still"], i)
             if film:
-                body.append(f'<div class="stage" id="m{i}"><div class="full" id="in{i}" style="transform-origin:50% 34%"><video class="full" id="v{i}" muted playsinline src="{src}" {span} '
+                body.append(f'<div class="stage" id="m{i}"><div class="full" id="in{i}" style="transform-origin:{"64%" if s.get("side") else "36%"} 34%"><video class="full" id="v{i}" muted playsinline src="{src}" {span} '
                             f'data-track-index="0"></video></div></div>')
                 if s.get("cut"):
                     d["punch"] = snap(s["cut"])
@@ -316,14 +327,15 @@ def compose(plan: dict, shots: list[dict], folder: Path) -> tuple[Path, list[tup
             body.append(f'<div class="clip name" id="n{i}" data-start="{at}" data-duration="{d["name"]}" data-track-index="3" style="left:5%;bottom:{low}%;z-index:4"><div>'
                         f'<strong style="font-size:{int(62 * k)}px">{esc(s["who"])}</strong><em style="font-size:{int(32 * k)}px">{esc(who["role"])}</em></div></div>')
         data.append(d)
-        for q, g in enumerate(gs := groups(s.get("words") or [])):
-            begin = at + s["lead"] + g[0][1]
+        for q, g in enumerate(gs := groups(s.get("words") or [], 3 if tall else 6)):
+            begin = max(at + s["lead"] + g[0][1], at)
             stop = at + s["lead"] + (gs[q + 1][0][1] if q + 1 < len(gs) else g[-1][2] + 0.25)
             stop = min(stop, at + dur - (QUIET if i + 1 < len(shots) else 0))
             if stop - begin < 0.08:
                 continue
             text = " ".join(x[0] for x in g)
-            size = min(int(68 * k), fit(text, w * 0.86, 68 * k, 40 * k)[1])
+            most = (68 if tall else 56) * k
+            size = min(int(most), fit(text, w * 0.86, most, 36 * k)[1])
             body.append(f'<div class="clip cap {"pill" if kind == "screen" else "soft"}" id="q{i}-{q}" data-start="{begin:.3f}" data-duration="{stop - begin:.3f}" data-track-index="1" '
                         f'style="bottom:{int((66 if not tall else 520) * k)}px;font-size:{size}px;z-index:5"><span>{esc(text)}</span></div>')
     code = SCRIPT.replace("__DATA__", json.dumps(data).replace("</", "<\\/")).replace("__TOTAL__", str(total))
@@ -424,6 +436,28 @@ def peak(path: Path) -> float:
     return power.index(max(power)) * step / 8000 if power else 0.0
 
 
+def windows(path: Path, step: float = 0.5) -> list[float]:
+    """How strong a sound is, half a second at a time."""
+    raw = path.with_suffix(".win.wav")
+    ff("-i", str(path), "-ac", "1", "-ar", "8000", "-c:a", "pcm_s16le", str(raw))
+    with wave.open(str(raw)) as w:
+        data = array.array("h", w.readframes(w.getnframes()))
+    raw.unlink()
+    size_ = int(8000 * step)
+    return [(sum(v * v for v in data[i:i + size_:4]) / max(size_ // 4, 1)) ** 0.5 for i in range(0, len(data), size_)]
+
+
+def len_of(path: Path) -> float:
+    return len(windows(path)) * 0.5
+
+
+def drop(path: Path) -> float:
+    """Where a track jumps up the most, looking past its start and before its end."""
+    power = windows(path)
+    spots = range(max(int(len(power) * 0.2), 1), max(int(len(power) * 0.6), 2))
+    return max((i for i in spots if i + 1 < len(power)), key=lambda i: (power[i] + power[i + 1]) / 2 - power[i - 1], default=0) * 0.5
+
+
 # How loud each thing sits, and how close together the same sound may come.
 LOUD = {"whoosh": -15, "hit": -10, "click": -11, "riser": -17, "tick": -20, "win": -12}
 
@@ -431,7 +465,7 @@ LOUD = {"whoosh": -15, "hit": -10, "click": -11, "riser": -17, "tick": -20, "win
 def mix(shots: list[dict], cues: list, kit: dict, music: Path | None, folder: Path, out: Path) -> Path:
     """Voices first, then everything else around them. Music stops where the plan wants silence and comes back on the cut."""
     total = sum(s["dur"] for s in shots)
-    inputs, graph, said, bed = [], [], [], []
+    inputs, graph, said, bed, score = [], [], [], [], []
 
     def layer(path: Path, at: float, more: str, into: list) -> None:
         n = len(inputs) // 2
@@ -453,15 +487,31 @@ def mix(shots: list[dict], cues: list, kit: dict, music: Path | None, folder: Pa
         last[name] = at
         early = at - tops[name]
         cut = f"atrim=start={-early:.3f},asetpts=PTS-STARTPTS," if early < 0 else ""
+        if name == "riser":  # it builds up to the silence and stops dead there
+            cut += f"atrim=0:{tops[name] + min(early, 0):.3f}," if tops[name] + min(early, 0) > 0.1 else "volume=0,"
         layer(kit[name], max(early, 0), f"{cut}volume={LOUD[name]}dB", bed)
     if music:
-        silent = [(s["at"], s["at"] + s["dur"]) for s in shots if s.get("music") == "off"]
-        gate = "".join(f"*(1-between(t,{max(a - 0.04, 0):.3f},{b - 0.02:.3f}))" for a, b in silent)
-        layer(music, 0, f"atrim=0:{total:.3f},afade=t=in:d=0.05,afade=t=out:st={max(total - 1.4, 0):.3f}:d=1.4,volume='0.2{gate}':eval=frame", bed)
+        quiet = [(s["at"], s["at"] + s["dur"]) for s in shots if s.get("music") == "off"]
+        pieces, start = [], 0.0
+        for a, b in quiet:
+            if a > start:
+                pieces.append((start, a))
+            start = b
+        if start < total:
+            pieces.append((start, total))
+        now = loudness(music)
+        gain = min(max(-20 - now, -30), 12) if now is not None else -14
+        length = len_of(music)
+        for a, b in pieces:  # after a silence the music comes back on its own biggest moment, not wherever it had got to
+            keep = b - a
+            skip = 0.0 if a == 0 else min(drop(music), max(length - keep, 0)) if quiet and a == quiet[-1][1] else min(a, max(length - keep, 0))
+            out_ = 1.4 if b == total else 0.05
+            layer(music, a, f"atrim={skip:.3f}:{skip + keep:.3f},asetpts=PTS-STARTPTS,afade=t=in:d=0.02,afade=t=out:st={max(keep - out_, 0):.3f}:d={out_},volume={gain:.2f}dB", score)
     join = lambda parts, tail: graph.append((f"{''.join(parts)}amix={len(parts)}:normalize=0" if parts else f"anullsrc=r=48000:cl=stereo,atrim=0:{total:.3f}") + tail)
     join(said, ",asplit=2[vo][key]")
     join(bed, "[bed]")
-    graph.append("[bed][key]sidechaincompress=threshold=0.02:ratio=5:attack=30:release=260[duck];[vo][duck]amix=2:normalize=0[a]")
+    join(score, "[score]")  # only the music steps back for a voice; the room and the hits stay
+    graph.append("[score][key]sidechaincompress=threshold=0.05:ratio=3:attack=30:release=400[duck];[vo][duck][bed]amix=3:normalize=0[a]")
     raw = out.with_suffix(".raw.wav")
     ff(*inputs, "-filter_complex", ";".join(graph), "-map", "[a]", "-t", f"{total:.3f}", "-ar", "48000", str(raw))
     now = loudness(raw)

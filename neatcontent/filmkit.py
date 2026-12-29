@@ -146,10 +146,19 @@ def in_shot(plan: dict, shot: dict) -> list[dict]:
     return [c for c in plan["cast"] if re.search(rf"\b{re.escape(c['name'])}\b", text, re.I) or c["name"] == shot["who"] and shot["kind"] == "talk"]
 
 
+def side(plan: dict, shot: dict) -> int:
+    """Everybody keeps their side of the picture: 0 left, 1 right."""
+    return next((i for i, c in enumerate(plan["cast"]) if c["name"] == shot["who"]), 0) % 2
+
+
 def shot_prompt(plan: dict, shot: dict) -> str:
     seen = in_shot(plan, shot)
     people = " ".join(f"{c['name']} is {c['looks']}." for c in seen)
-    face = f" {shot['who']} faces the camera with the whole face and mouth clearly visible, near the centre." if shot["kind"] == "talk" else ""
+    face = ""
+    if shot["kind"] == "talk":  # people talk to each other, not to us
+        right = side(plan, shot)
+        face = (f" {shot['who']} is in the {'right' if right else 'left'} third of the frame, turned three quarters to the {'left' if right else 'right'}, talking to someone "
+                f"just outside the frame, not looking into the lens. The whole mouth is clearly visible.")
     if shot.get("text"):  # big words go at the top of the picture: no face may be there
         face += " Everybody's head stays below the top third of the picture, which shows only plain background."
     else:
@@ -293,13 +302,17 @@ def sound(text: str, seconds: float, folder: Path, music: bool = False) -> Path:
 def timeline(plan: dict, parts: dict) -> list[dict]:
     """The real length of each shot: the voice decides, the plan decides when nobody speaks."""
     shots, at, punches = [], 0.0, 0
-    for s in plan["shots"]:
+    for i, s in enumerate(plan["shots"]):
         p = parts.get(s["n"], {})
+        after = plan["shots"][i + 1] if i + 1 < len(plan["shots"]) else {}
         mouth = s["kind"] == "talk" and p.get("clip")  # the lips start with the clip
-        lead = 0.12 if p.get("voice") and not mouth else 0
+        lead = 0
+        if p.get("voice") and not mouth:  # over a screen the voice comes just before the picture, except out of a silence
+            lead = 0.12 if not shots or s["music"] == "off" or shots[-1]["music"] == "off" else -0.2
         words_ = p.get("words") or []
         end = max(words_[-1][2] if words_ else 0, 0)
-        dur = lead + end + 0.3 if p.get("voice") else s["seconds"]
+        tail = 0.16 if after.get("kind") == "talk" else 0.3
+        dur = lead + end + tail if p.get("voice") else s["seconds"]
         if p.get("voice") and s["kind"] != "talk":
             dur = max(dur, s["seconds"])
         dur = round(dur * edit.FPS) / edit.FPS
@@ -308,7 +321,7 @@ def timeline(plan: dict, parts: dict) -> list[dict]:
             cut = min((b for _, b, _ in words_[1:]), key=lambda b: abs(b - dur * 0.45), default=None)
             cut = round(cut * edit.FPS) / edit.FPS if cut and 0.8 < cut < dur - 0.8 else None
             punches += bool(cut)
-        shots.append({**s, **p, "at": at, "dur": dur, "lead": lead, "cut": cut})
+        shots.append({**s, **p, "at": at, "dur": dur, "lead": lead, "cut": cut, "side": side(plan, s)})
         at += dur
     return shots
 
@@ -340,7 +353,7 @@ def make(plan: dict, folder: Path, thread: Path, voices: dict, number: int, watc
     stills = gather(lambda n: picture(plan, kinds[n], folder, refs), drawn, watch, lambda n: short(kinds[n]), f"the picture model ({PICTURE})")
     lost = [n for n, p in stills.items() if not p]
     if lost:
-        raise Trouble(f"I couldn't draw this: \u201c{kinds[lost[0]]['tell']}\u201d Press Make it to try again, or change what happens there.")
+        raise Trouble(f"I couldn't draw this: \u201c{short(kinds[lost[0]])}\u201d Press Make it to try again, or change what happens there.")
     cast = {c["name"]: c for c in plan["cast"]}
     fallback = next(iter(voices.values()), None)
     talking = [n for n, s in kinds.items() if s["line"]]
@@ -371,7 +384,7 @@ def make(plan: dict, folder: Path, thread: Path, voices: dict, number: int, watc
     jobs_ = {("effect", i): (lambda s=s: sound(s["sound"], s["dur"], folder)) for i, s in enumerate(shots) if s["sound"]}
     jobs_ |= {("kit", k): (lambda k=k: sound(*edit.KIT[k], (faces.folder if faces else folder) / "kit")) for k in sorted({c for c, _ in cues})}
     if plan["music"]:
-        jobs_["music"] = lambda: sound(f"{plan['music']}. Instrumental film score, {round(total)} seconds, starts at once.", total, folder, True)
+        jobs_["music"] = lambda: sound(f"{plan['music']}. Instrumental film score, {round(total)} seconds, starts at once, with one huge drop in the middle.", total * 1.5, folder, True)
     title = lambda k: f"Music  {plan['music']}" if k == "music" else f"Sound  {shots[k[1]]['sound']}" if k[0] == "effect" else f"Sound  {k[1]}"
     made = gather(lambda k: jobs_[k](), list(jobs_), watch, title, "the sound model", workers=4)
     for i, s in enumerate(shots):

@@ -132,12 +132,12 @@ def read(path: Path, allowed: dict, folder: Path | None = None, faces: dict | No
             break
         real = kind == "screen"
         shots.append({"n": len(shots) + 1, "from": at, "to": at + seconds, "seconds": seconds, "kind": kind, "scene": words(s.get("scene"), 50),
-                      "tell": tell or ("" if kind in ("card", "end") else see), "see": see or tell, "camera": words(s.get("camera"), 120), "who": who if line else "",
+                      "tell": tell, "see": see or tell, "camera": words(s.get("camera"), 120), "who": who if line else "",
                       "line": line, "how": words(s.get("how"), 60) if line else "", "text": text, "score": numbers,
                       "tone": s.get("tone") if s.get("tone") in edit.TONES else "dark", "sound": words(s.get("sound"), 120), "place": words(s.get("place"), 500),
                       "enter": s.get("enter") if s.get("enter") in edit.ENTER else "cut", "music": "off" if s.get("music") == "off" else "",
                       "file": file if real else "", "look": places(s.get("look"), file) if real else [],
-                      "cursor": names.get(words(s.get("cursor"), 40).lower(), "") if real else "",
+                      "cursor": names.get(words(s.get("cursor"), 40).lower(), "") if real else "", "click": real and s.get("click") is True,
                       "from_second": number(s.get("from_second"), 0, 3600, 0) if real else 0, "speed": number(s.get("speed"), 0.25, 8, 1) if real else 1})
         at += seconds
     if len(shots) < 2:

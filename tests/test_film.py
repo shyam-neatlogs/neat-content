@@ -236,7 +236,7 @@ class FilmTests(unittest.TestCase):
         plan = self.plan(cast=[{"name": "Shyam", "person": "shyam", "role": "Engineer"}], shots=[
             {"kind": "card", "seconds": 1, "text": "3:07 AM", "tone": "alarm"},
             {"kind": "action", "seconds": 2, "tell": "Rain", "text": "<b>", "enter": "whip"},
-            {"kind": "screen", "seconds": 4, "tell": "The page", "file": "inputs/a.png", "look": [[0.1, 0.2, 0.2, 0.05]], "cursor": "Shyam", "enter": "push", "who": "Shyam", "line": "Same bug again."},
+            {"kind": "screen", "seconds": 4, "tell": "The page", "file": "inputs/a.png", "look": [[0.1, 0.2, 0.2, 0.05]], "cursor": "Shyam", "click": True, "enter": "push", "who": "Shyam", "line": "Same bug again."},
             {"kind": "card", "seconds": 2.5, "score": {"before": "4 of 13", "after": "13 of 13"}, "music": "off"},
             {"kind": "end", "seconds": 3, "text": "It's live."}])
         still = {"still": self.home / "s.png"}
@@ -251,7 +251,7 @@ class FilmTests(unittest.TestCase):
         for part in ("Same bug again.", "&lt;b&gt;", "neatlogs.com", 'id="c2"', 'data-composition-id="main"'):
             self.assertIn(part, html)
         self.assertNotIn("<b></", html.replace("<b style", ""))
-        self.assertEqual({c for c, _ in cues}, {"hit", "whoosh", "click", "tick", "win"})
+        self.assertEqual({c for c, _ in cues}, {"hit", "whoosh", "click", "tick", "win", "riser"})
         self.assertTrue(all(0 <= at < sum(s["dur"] for s in shots) for _, at in cues))
         click_at = next(at for c, at in cues if c == "click")
         self.assertTrue(shots[2]["at"] < click_at < shots[2]["at"] + shots[2]["dur"])
