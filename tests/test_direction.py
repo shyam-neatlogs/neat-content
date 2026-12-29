@@ -90,6 +90,29 @@ class Direction(unittest.TestCase):
             self.assertEqual(html.count("clip cap "), 1)
             faces.client.users_info.assert_not_called()
 
+    def test_still_crop_tracks_whole_words_without_losing_the_speaker_or_captions(self):
+        self.doc["audio"] = "captions"
+        faces = people.Faces(SimpleNamespace(home=self.home, client=Mock()))
+        for ratio in ("16:9", "9:16"):
+            self.doc["ratio"] = ratio
+            plan = self.plan()
+            shot = plan["shots"][0]
+            screen = film.screen(shot["file"], None)
+            expected = edit.whole_words(screen, shot["look"])
+            self.assertNotEqual(expected, shot["look"])
+            with patch.object(edit, "cut") as cut, patch.object(edit, "mix"), patch.object(edit, "join"), \
+                    patch.object(edit, "faults", return_value=[]):
+                result = filmkit.make(plan, self.home, self.home, {}, 1, Mock(), faces)
+            made = result["shots"][0]
+            self.assertEqual(made["look"], expected)
+            self.assertTrue(made["snug"])
+            self.assertNotEqual(shot["look"], expected)
+            first = cut.call_args.args[0][0]
+            self.assertIn("Sam", "".join(first["body"]))
+            self.assertIn("No, bhai.", "".join(first["body"]))
+            x, y, width, height = first["data"][0]["page"]["rest"]["box"]
+            self.assertAlmostEqual(width, made["size"][0] * expected[0][2])
+
     def test_overlays_on_generated_footage_only(self):
         base = Image.new("RGB", (640, 360), "#1a2030")
         still = self.home / "base.png"

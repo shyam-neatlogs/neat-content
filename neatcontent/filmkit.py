@@ -513,6 +513,8 @@ def make(plan: dict, folder: Path, thread: Path, voices: dict, number: int, watc
             if not real:
                 raise Trouble(f"The screen for scene \u201c{s['scene'] or s['n']}\u201d is gone. Attach it again and tell me to use it.")
             parts[n] = {"clip" if real.suffix.lower() in film.RECORDINGS else "still": real, "size": edit.size(real)}
+            if "still" in parts[n] and s["look"]:
+                parts[n] |= {"look": edit.whole_words(real, s["look"]), "snug": True}
         if silent and s["line"]:
             parts[n]["words"] = timed_words(s["line"], s["seconds"])
         if plan.get("presentation") == "badges" and s["who"] and s["kind"] == "screen":

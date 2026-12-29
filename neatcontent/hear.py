@@ -17,6 +17,8 @@ from pathlib import Path
 GUIDES = {"film.md": "Read how we make films", "company.md": "Read what neatlogs does and may claim", "voice.md": "Read how neatlogs sounds",
           "x.md": "Read what works on X", "linkedin.md": "Read what works on LinkedIn", "blog.md": "Read what makes a good blog"}
 
+PACK = {"screens": "Look at our real product screens", "docs": "Read our documentation", "skills": "Read a video skill", "platforms": "Read what works on each platform"}
+
 
 def field(partial: str, name: str) -> str:
     """The text of one field from tool input that is still arriving."""
@@ -86,9 +88,12 @@ class Ear:
                 self.writing(block["text"])
         elif kind == "content_block_stop" and index in self.blocks:
             block = self.blocks.pop(index)
-            name = Path(field(block["text"], "file_path")).name
+            path = field(block["text"], "file_path")
+            name, ours = Path(path).name, next((said for part, said in PACK.items() if f"/pack/{part}/" in path), "")
             if block["name"] == "Read" and name.startswith("film-") and name.endswith(".jpg"):
                 self.note("Editor: look at what you want different", "Look at every shot of the film")
+            elif block["name"] == "Read" and ours:
+                self.note("Read the guides", ours)
             elif block["name"] == "Read":
                 self.note("Read the guides" if name in GUIDES else "Read what is in this thread", GUIDES.get(name, "Read an earlier version" if name.endswith((".json", ".md")) else "Look at the file you sent"))
             elif block["name"] == "Edit":

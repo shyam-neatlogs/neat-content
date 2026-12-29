@@ -29,10 +29,10 @@ Answer with this JSON and nothing else:
       {"shot": 7, "what": "The close-up shows the header, not the cause", "look": [[0.30, 0.65, 0.12, 0.035]]}
     ]}
 
-- `what`: one short plain sentence a teammate understands. No shot numbers in it, no words of our trade.
+- `what`: at most ten plain words a teammate understands ("The highlight cuts a word in half"). No shot numbers in it, no words of our trade.
 - How to repair it, one of these:
   - `again`: `picture` (draw it again and move it again), `clip` (the picture is right, the movement is wrong), `voice`, `sound`, or `cut`.
   - for a drawn shot, `see`, `camera` or `place`: the description written again in full, when it was unclear and drawing it again would go wrong again.
   - for a real screen, `look`: where the camera goes, up to three places as `[left, top, width, height]`, parts of the real screen from 0 to 1. Open
-    the screen in the pack and measure. `zoom` from 0 (stay wide) to 1.5 (closer).
+    the screen in the pack and measure. The left and right edges move to the nearest gap between two words by themselves. `zoom` from 0 (stay wide) to 1.5 (closer).
   - for a line, `how`: how it should be said.
