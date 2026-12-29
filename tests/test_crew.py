@@ -398,6 +398,29 @@ class CrewTests(Base):
         self.assertEqual(got, {"inputs/a.png": str(box / "screen-3.png")})
         self.assertTrue((box / "screen-3.png").is_file())
 
+    def test_what_is_read_is_named_for_what_it_is(self):
+        ear = hear.Ear(self.home / "p.jsonl", film=True)
+        for i, path in enumerate(("/opt/neatcontent/pack/screens/index.json", "/opt/neatcontent/pack/skills/auto-caption/SKILL.md", "/data/jobs/x/out/1/film.json")):
+            for event in ({"type": "content_block_start", "index": i, "content_block": {"name": "Read"}}, {"type": "content_block_delta", "index": i, "delta": {"partial_json": json.dumps({"file_path": path})}}, {"type": "content_block_stop", "index": i}):
+                ear.hear({"event": event})
+        told = [json.loads(line)["micro"] for line in (self.home / "p.jsonl").read_text().splitlines()][::2]
+        self.assertEqual(told, ["Look at our real product screens", "Read a video skill", "Read an earlier version"])
+
+    def test_a_highlight_never_cuts_a_word_and_leaves_a_card_alone(self):
+        from PIL import Image, ImageDraw, ImageFont
+        img = Image.new("RGB", (1600, 900), "white")
+        pen, font = ImageDraw.Draw(img), ImageFont.truetype(str(edit.FONT), 40)
+        pen.text((100, 100), "members their orders", font=font, fill="black")
+        at = [100 + pen.textlength(t, font=font) for t in ("members ", "members their", "members their ", "members their orders")]
+        pen.rounded_rectangle((900, 100, 1300, 200), 12, outline="black", width=3)
+        pen.text((930, 130), "High", font=font, fill="black")
+        img.save(self.home / "s.png")
+        place = lambda a, b, top=90, high=70: [a / 1600, top / 900, (b - a) / 1600, high / 900]
+        cut, more, card = edit.whole_words(self.home / "s.png", [place(95, at[2] + 20), place(at[2] + 30, at[3]), place(890, 1310, 90, 120)])
+        self.assertTrue(at[1] - 2 <= (cut[0] + cut[2]) * 1600 <= at[2] + 1)  # little of "orders" was in: it goes
+        self.assertTrue(at[1] - 1 <= more[0] * 1600 <= at[2] + 4)  # most of it was in: it stays whole
+        self.assertTrue(card[0] * 1600 < 890 and (card[0] + card[2]) * 1600 > 1310)
+
     def test_a_change_is_told_as_it_is_written(self):
         ear = hear.Ear(self.home / "p.jsonl", film=True)
         ear.writing('{"file_path": "/x/out/2/change.json", "content": "{\\"shots\\": [{\\"n\\": 3, \\"why\\": \\"Closer on the cause\\", \\"set\\": {')

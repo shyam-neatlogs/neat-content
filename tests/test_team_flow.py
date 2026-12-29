@@ -130,6 +130,21 @@ class Team(unittest.TestCase):
         self.assertTrue(any(kw.get("channel") == "U1" for name, kw in self.slack.calls if name == "post"))
         self.assertNotIn("calendars", str(self.slack.calls))
 
+    def test_guided_request_reaches_the_writer_as_the_requester(self):
+        self.send("Write an X post about replay", channel="C1")
+        self.assertTrue(self.bot.queue.empty())
+        self.press("neatcontent_learn_brief_open")
+        form = [kw["view"] for name, kw in self.slack.calls if name == "modal"][-1]
+        self.submit(form, purpose="technical", platform="x", source="Replay caught a retry.")
+        self.assertEqual(self.bot.queue.qsize(), 1)
+        job = self.bot.queue.queue[0]
+        self.assertEqual((job.user, job.kind, job.platform), ("U1", "brief", "x"))
+        self.assertTrue(self.bot.work_one().ok)
+        cmd = self.bot.runner.seen[0]
+        prompt = cmd[cmd.index("-p") + 1]
+        self.assertIn("U1", prompt)
+        self.assertIn("Replay caught a retry.", prompt)
+
     def test_dm_analysis_is_explicit_and_never_a_story(self):
         self.send("Analyze reply: actual evidence", channel="C1")
         self.assertTrue(self.bot.queue.empty())

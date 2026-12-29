@@ -1,10 +1,12 @@
 """Private, opt-in discovery through the one bot. No real Slack or network."""
 
+import json
 import os
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from neatcontent import learn
 from neatcontent import suggestions as s
@@ -25,6 +27,9 @@ class Suggestions(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.slack = FakeSlack()
         self.bot = app.Bot(self.slack, Path(tmp.name), writer(["Does the request ID change?"]))
+        # Keep the real recipient policy, caps and routing parser. Only the model is a fixture.
+        decision = json.dumps({"action": "reply", "reason": "question"})
+        self.bot.router = Mock(return_value=subprocess.CompletedProcess([], 0, json.dumps({"result": decision})))
         self.t = NOW
         clock = patch.object(s, "now", side_effect=lambda: self.t)
         clock.start()
@@ -63,6 +68,11 @@ class Suggestions(unittest.TestCase):
             s.tick(self.bot, awake=True)
         self.assertEqual([c["channel"] for c in self.cards()], ["U2"])
         self.assertNotIn("?ref=", str(self.cards()))
+        if os.getenv("NEATCONTENT_ROUTER") == "1":
+            self.bot.router.assert_called_once()
+            self.assertIn("Suggested · Reply", str(self.cards()))
+        else:
+            self.bot.router.assert_not_called()
         self.assertTrue(self.bot.queue.empty())
         self.press("U3", s.DRAFT)
         self.assertTrue(self.bot.queue.empty())

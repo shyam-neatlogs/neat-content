@@ -140,7 +140,7 @@ video.full,img.full{object-fit:cover}
 .boxes{display:flex;gap:12px}.boxes i{flex:1;border-radius:7px;background:rgba(255,255,255,.13);display:block;position:relative;overflow:hidden}
 .boxes i u{position:absolute;inset:0;display:block}
 .end{position:absolute;inset:0;background:#0e1116;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center}
-.end img{filter:brightness(0) invert(1)}.end h2{margin:0;font-weight:650;letter-spacing:-.035em;line-height:1.08}.end p{margin:0;color:#ffb02e;font-weight:600}
+.end img{filter:brightness(0) invert(1)}.end h2{margin:0;text-wrap:balance;font-weight:650;letter-spacing:-.035em;line-height:1.08}.end p{margin:0;color:#ffb02e;font-weight:600}
 """
 
 # Every move is written once here and set by numbers from the shots, so any frame can be drawn on its own.
@@ -193,6 +193,49 @@ window.__timelines=window.__timelines||{}; window.__timelines.main=tl;
 """
 
 
+def whole_words(screen: Path, look: list[list[float]]) -> list[list[float]]:
+    """The same places on a picture of a screen, with their left and right edges between two words: a highlight never cuts one.
+
+    An edge that touches a word moves to the gap beside it; the word stays in when half of it was in. Everything else, like a
+    card or a chart, only gets a little air."""
+    from PIL import Image
+    out = []
+    with Image.open(screen) as img:
+        img = img.convert("L")
+    pw, ph = img.size
+    for x, y, w, h in look:
+        top, end = round(y * ph), max(round((y + h) * ph), round(y * ph) + 2)
+        from_, to = max(round((x - 0.12) * pw), 0), min(round((x + w + 0.12) * pw), pw)  # no word is longer than this
+        band = img.crop((from_, top, to, end))
+        flat = lambda box: (lambda low, high: high - low < 40)(*band.crop(box).getextrema())
+        rows = [r for r in range(band.height) if not flat((0, r, band.width, r + 1))]
+        ink = [not flat((c, 0, c + 1, band.height)) for c in range(band.width)]
+        space = max((rows[-1] - rows[0] + 1) * 0.14, 3) if rows else 0
+        words, start = [], None  # [first column, last column + 1] of every word
+        for c, on in enumerate(ink + [False]):
+            if on and start is None:
+                if words and c - words[-1][1] < space:
+                    start = words.pop()[0]
+                else:
+                    start = c
+            elif not on and start is not None:
+                words.append([start, c])
+                start = None
+        left, right = x * pw - from_, (x + w) * pw - from_
+        air, a, b = pw * 0.005, left - pw * 0.005, right + pw * 0.005
+        inside = [i for i, (a, b) in enumerate(words) if min(b, right) - max(a, left) >= (b - a) / 2]
+        touches = lambda one, two: any(s < two and e > one for s, e in words)
+        if len(words) > 1 and inside and max(e - s for s, e in words) <= max(0.1 * pw, (right - left) * 0.6):
+            first, last = words[inside[0]], words[inside[-1]]
+            if touches(left - air, left + 1):
+                a = first[0] - min(air, (first[0] - words[inside[0] - 1][1]) / 2 if inside[0] else air)
+            if touches(right - 1, right + air):
+                b = last[1] + min(air, (words[inside[-1] + 1][0] - last[1]) / 2 if inside[-1] + 1 < len(words) else air)
+        a, b = max(a + from_, 0), min(b + from_, pw)
+        out.append([round(a / pw, 5), y, round((b - a) / pw, 5), h])
+    return out
+
+
 def page_of(shot: dict, w: int, h: int, at: float, before: dict | None = None) -> dict:
     """Where the camera is on a real screen: rest, then close on each place, then the click."""
     pw, ph = shot["size"]
@@ -207,14 +250,15 @@ def page_of(shot: dict, w: int, h: int, at: float, before: dict | None = None) -
     room = shot["dur"] - first
     for k, (x, y, bw, bh) in enumerate(shot["look"]):
         bx, by, bw, bh = x * rest_w, y * height, bw * rest_w, bh * height
-        z = min(w * 0.86 / bw, h * 0.5 / bh, 3.0)
+        z = min(w * 0.86 / bw, h * 0.5 / bh, min(max(1.5 * pw / rest_w, 3.0), 5.0) if tall else 3.0)  # on a phone the words have to be big
+        side = 0 if shot.get("snug") else 8  # its edges are between two words already
         z = max(1 + (z - 1) * shot.get("zoom", 1), 1.0 if shot.get("zoom", 1) < 1 else 1.12)
         move = min(0.8, room / n * 0.4)
         # the page always covers the frame: never slide past its edge
         left, top = w / 2 - (bx + bw / 2) * z, h * 0.46 - (by + bh / 2) * z
         left = min(max(left, w - rest_w * z), 0) if rest_w * z > w else (w - rest_w * z) / 2
         top = min(max(top, h - height * z), 0) if height * z > h else (h - height * z) / 2
-        looks.append({"t": snap(at + first + k * room / n), "move": round(move, 3), "z": round(z, 4), "x": round(left, 1), "y": round(top, 1), "box": [round(v, 1) for v in (bx - 8, by - 8, bw + 16, bh + 16)]})
+        looks.append({"t": snap(at + first + k * room / n), "move": round(move, 3), "z": round(z, 4), "x": round(left, 1), "y": round(top, 1), "box": [round(v, 1) for v in (bx - side, by - 8, bw + 2 * side, bh + 16)]})
     out = {"w": round(rest_w), "h": round(height), "rest": rest, "looks": looks, "cursor": None, "flat": bool(before), "spot": before["box"] if before else None}
     if shot.get("cursor") and looks:
         last = looks[-1]
@@ -279,7 +323,7 @@ def compose(plan: dict, shots: list[dict], take=lambda of: 0) -> tuple[list[dict
         spec = []
         for s in part:
             source = s.get("clip") or s.get("still")
-            one = {k: s.get(k) for k in LOOKS} | {"title": s["title"], "source": [Path(source).name, Path(source).stat().st_size if Path(source).is_file() else 0] if source else []}
+            one = {k: s.get(k) for k in LOOKS} | ({"snug": True} if s.get("snug") else {}) | {"title": s["title"], "source": [Path(source).name, Path(source).stat().st_size if Path(source).is_file() else 0] if source else []}
             spec.append(one | {"take": take(name_of(one))})
         out.append({"key": name_of(spec, plan["ratio"], captions, run[0] == 0, run[-1] == len(shots) - 1, [s["cursor"] == first for s in part if s.get("cursor")]),
                     "shots": [s["n"] for s in part], "specs": [name_of({k: v for k, v in one.items() if k != "take"}) for one in spec],

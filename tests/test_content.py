@@ -12,7 +12,7 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 os.environ["NEATCONTENT_SKILL"] = "/nonexistent"
 
-from neatcontent import app, jobs, slackui  # noqa: E402
+from neatcontent import app, briefs, engine, jobs, slackui  # noqa: E402
 from tests.test_bot import EVENT, FakeSlack  # noqa: E402
 
 
@@ -52,11 +52,15 @@ class ContentTests(unittest.TestCase):
 
     def run_one(self, bot, **event):
         bot.on_mention({**EVENT, **event})
+        self.assertEqual(bot.queue.qsize(), 1, "Expected a queued writing request before starting the worker")
         return bot.work_one()
 
     def test_requester_reaches_the_agent(self):
         runner = fake_claude()
         bot = app.Bot(FakeSlack(), self.home, runner)
+        if engine.enabled() and briefs.enabled():
+            bot.on_mention(dict(EVENT, channel="D1", ts="99.1", text="Quick drafts"))
+            self.assertTrue(bot.queue.empty())
         self.run_one(bot, text="<@UBOT> write an X post about replay")
         call = runner.seen[0]
         self.assertIn("Asha", prompt_of(call))  # the name people use

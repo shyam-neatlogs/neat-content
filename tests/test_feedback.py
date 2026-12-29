@@ -7,6 +7,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
@@ -99,11 +100,23 @@ class FeedbackTests(unittest.TestCase):
         self.assertIn("Approved by Asha", json.dumps(update["blocks"]))
         self.assertEqual(list((self.persona / "contrast").glob("*/*.md")), [])  # nothing changed: nothing to learn
 
-    def test_approval_after_changes_saves_a_contrast_pair(self):
+    def approve_rewrite(self):
         bot = self.bot(writer(["We are excited to ship replay!", "replay is out. go break something"]))
         self.ask(bot)
         self.ask(bot, text="<@UBOT> less corporate, i never say excited", ts="100.2")
         bot.on_feedback(click(self.slack, feedback.APPROVE))
+        return bot
+
+    @patch.dict(os.environ, NEATCONTENT_ENGINE="1")
+    def test_approval_alone_does_not_add_an_edit_to_the_voice(self):
+        bot = self.approve_rewrite()
+        self.assertEqual(list((self.persona / "contrast").glob("*/*.md")), [])
+        self.assertNotIn("replay is out", voice.show(self.persona, "x"))
+        self.assertFalse(bot.store.rows("select id from voice_reviews where status='saved'"))
+
+    @patch.dict(os.environ, NEATCONTENT_ENGINE="0")
+    def test_approval_after_changes_saves_a_contrast_pair(self):
+        self.approve_rewrite()
         pair = list((self.persona / "contrast" / "x").glob("*.md"))
         self.assertEqual(len(pair), 1)
         text = pair[0].read_text()
