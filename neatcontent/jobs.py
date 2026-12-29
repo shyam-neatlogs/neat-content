@@ -9,6 +9,7 @@ import logging
 import os
 import re
 import subprocess
+import threading
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -79,12 +80,16 @@ def load_sessions(home: Path) -> dict:
         return {}
 
 
+SESSIONS = threading.Lock()  # more than one run may finish at once (the blind test, later more workers)
+
+
 def save_session(home: Path, key: str, session: str) -> None:
-    data = load_sessions(home)
-    data[key] = session
-    tmp = home / "sessions.json.tmp"
-    tmp.write_text(json.dumps(data, indent=1))
-    tmp.replace(home / "sessions.json")
+    with SESSIONS:
+        data = load_sessions(home)
+        data[key] = session
+        tmp = home / "sessions.json.tmp"
+        tmp.write_text(json.dumps(data, indent=1))
+        tmp.replace(home / "sessions.json")
 
 
 def next_run(folder: Path) -> int:
