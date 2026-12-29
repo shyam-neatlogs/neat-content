@@ -173,6 +173,22 @@ class FilmTests(unittest.TestCase):
             list(pool.map(lambda _: filmkit.speak("Nice.", "", "v1", self.home), range(3)))
         self.assertEqual(len(made), 1)
 
+    def test_a_flat_bar_along_an_edge_is_cut_off(self):
+        from PIL import Image
+        real = Image.effect_noise((320, 180), 90).convert("RGB")
+        for box, colour in (((0, 150, 320, 180), "white"), ((0, 0, 320, 40), "black"), ((0, 0, 30, 180), "black"), ((290, 0, 320, 180), "white")):
+            img = real.copy()
+            img.paste(colour, box)
+            img.save(self.home / "bar.png")
+            filmkit.whole(self.home / "bar.png")
+            with Image.open(self.home / "bar.png") as done:
+                self.assertEqual(done.size, (320, 180))
+                self.assertFalse(any(filmkit.strip(done.transpose(turn) if turn is not None else done) for turn in (None, 2, 3, 4)))
+        real.save(self.home / "fine.png")
+        before = (self.home / "fine.png").read_bytes()
+        filmkit.whole(self.home / "fine.png")
+        self.assertEqual((self.home / "fine.png").read_bytes(), before)
+
     def test_two_voices_never_overlap_when_a_clip_failed(self):
         plan = self.plan(shots=[PLAN["shots"][1]] * 2)
         words = [("I", 0, 0.94)]

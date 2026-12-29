@@ -179,14 +179,14 @@ def shot_prompt(plan: dict, shot: dict) -> str:
         face = (f" {shot['who']} is in the {'right' if right else 'left'} third of the frame, turned three quarters to the {'left' if right else 'right'}, talking to someone "
                 f"just outside the frame, not looking into the lens. The whole mouth is clearly visible.")
     if shot.get("text"):  # big words go at the top of the picture: no face may be there
-        face += " Everybody's head stays below the top third of the picture, which shows only plain background."
+        face += " Wide framing with air above: everybody's head stays below the top third of the picture, where we see the wall, window or sky of the place."
     else:
-        face += " Nothing important in the lowest fifth of the picture: subtitles go there."
+        face += " Faces and hands stay in the upper four fifths of the picture. The desk, floor or clothes go on right down to the lower edge."
     return (f"One frame of a film, {plan['style']}. {shot['camera'] or 'Medium shot'}. {shot['see']}{face} {people} Place: {shot.get('place') or plan['world']}. "
             f"What the shot says wins over the place: something it calls gone, empty or broken is gone, empty or broken. {len(seen)} "
             f"of the reference people are in this shot, with the same faces, hair and exactly the same clothes, also in the dark; everybody "
             f"else has a clearly different face, age and clothes. Exactly the art style of the reference pictures, never a photograph. One single "
-            f"picture that fills the frame to every edge: no panels, no speech bubbles, no split screen, no black bars. Rich saturated colour, one warm "
+            f"picture that fills the frame to every edge: no panels, no speech bubbles, no split screen, no border, no empty strip along any edge. Rich saturated colour, one warm "
             f"light and one cool light, deep shadows, cinematic composition, {plan['ratio']}. {PLAIN}")
 
 
@@ -209,7 +209,28 @@ def picture(plan: dict, shot: dict, folder: Path, refs: dict) -> Path:
     body = {"model_id": PICTURE, "prompt": prompt, "aspect_ratio": plan["ratio"], "resolution": "2K"}
     if seen and not out.exists():
         body["images"] = [inline(r) for r in seen]
-    return fetch("flows/image", body, out)
+    return whole(fetch("flows/image", body, out))
+
+
+def strip(img) -> int:
+    """How many rows at the top are one flat bar and not part of the picture."""
+    small = img.convert("L").resize((64, img.height), 4)  # 4: box, the average of what it covers
+    rows = [small.crop((0, y, 64, y + 1)).getextrema() for y in range(img.height * 35 // 100)]
+    flat = next((y for y, (low, high) in enumerate(rows) if high - low > 14 or abs(low - rows[0][0]) > 14), len(rows))
+    return flat + img.height // 150 if flat > img.height * 0.015 else 0  # and the ink line that closes it
+
+
+def whole(path: Path) -> Path:
+    """The picture model sometimes leaves a flat bar along an edge. Cut it off and fill the frame again."""
+    from PIL import Image, ImageOps
+    with Image.open(path) as img:
+        img = img.convert("RGB")
+    cut = [strip(img.transpose(turn) if turn is not None else img) for turn in (Image.Transpose.ROTATE_270, None, Image.Transpose.ROTATE_90, Image.Transpose.ROTATE_180)]
+    if any(cut):
+        part = path.with_name(path.stem + ".part.png")
+        ImageOps.fit(img.crop((cut[0], cut[1], img.width - cut[2], img.height - cut[3])), img.size, Image.Resampling.LANCZOS).save(part)
+        part.replace(path)
+    return path
 
 
 def gather(work, items: list, watch: Watch, label, tool: str, workers: int = 8) -> dict:
