@@ -43,6 +43,7 @@ COPY scripts /opt/neatcontent/scripts
 COPY tests /opt/neatcontent/tests
 COPY clients /opt/neatcontent/clients
 COPY boot /opt/neatcontent/boot
+COPY camera /opt/neatcontent/camera
 RUN chmod 0755 /opt/neatcontent/bin/* /opt/neatcontent/boot/*.sh \
  && chown -R root:root /opt/neatcontent \
  && chmod -R a+rX,go-w /opt/neatcontent
