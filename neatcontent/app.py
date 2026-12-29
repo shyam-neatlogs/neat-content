@@ -20,7 +20,7 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
-from . import briefs, choices, crew, edit, engine, feedback, film, jobs, learn, mcp, personas, progress, slackui, suggestions
+from . import briefs, casting, choices, crew, edit, engine, feedback, film, jobs, learn, mcp, personas, progress, slackui, suggestions
 from .store import Store
 
 log = logging.getLogger("neatcontent")
@@ -137,6 +137,8 @@ class Bot:
         if not may_ask(user):
             if not quiet:
                 self.client.chat_postMessage(channel=channel, thread_ts=thread, text=NOT_ALLOWED)
+            return
+        if casting.intercept(self, event):
             return
         if briefs.intercept(self, event, quiet):
             return
