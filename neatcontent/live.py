@@ -45,10 +45,14 @@ class Watch:
 
 
 class Message(Watch):
-    def __init__(self, client, channel: str, thread: str, title: str, steps: list[str], every: float = EVERY):
+    def __init__(self, client, channel: str, thread: str, title: str, steps: list[str], every: float = EVERY, keep=None):
+        """keep: a small file that remembers this message, so a restarted job goes on in it instead of starting a second one."""
         self.client, self.channel, self.thread, self.title, self.every = client, channel, thread, title, every
         self.steps = [{"name": s, "state": WAIT, "parts": {}, "from": 0.0, "took": 0.0} for s in steps]
-        self.at, self.lines, self.ts = -1, [], ""
+        self.at, self.lines, self.keep, self.ts = -1, [], keep, ""
+        if keep and keep.is_file():
+            self.ts = keep.read_text().strip()
+            self.lines.append("I restarted. Carrying on: finished parts are kept.")
         self.started = time.monotonic()
         self.lock, self.over = threading.RLock(), threading.Event()
         self.ended = ""
@@ -88,9 +92,13 @@ class Message(Watch):
             self.lines.append(f"+{s // 60}:{s % 60:02d}  {safe(text)[:150]}")
 
     def finish(self, line: str = "") -> None:
-        """The last edit: the steps and how long they took, without the log."""
+        """The last edit: the steps and how long they took, without the log. No line: it stopped, and the step it stopped at shows it."""
         with self.lock:
             self.ended = line or "Stopped"
+            if not line and 0 <= self.at < len(self.steps):
+                self.steps[self.at]["state"] = FAILED
+        if self.keep:
+            self.keep.unlink(missing_ok=True)
         self.over.set()
         if self.thread_.ident is not None:
             self.thread_.join(timeout=10)
@@ -121,7 +129,7 @@ class Message(Watch):
                 elif s["state"] == DONE:
                     rows.append(f"{ICON[DONE]} {s['name']}{count}" + (f"   _{clock(s['took'])}_" if s["took"] >= 1 else ""))
                 else:
-                    rows.append(f"{ICON[WAIT]} {s['name']}")
+                    rows.append(f"{ICON[FAILED if s['state'] == FAILED else WAIT]} {s['name']}{count if s['state'] == FAILED else ''}")
             text = ""
             for r in rows:  # a section holds 3000 characters
                 if len(text) + len(r) > 2800:
@@ -139,5 +147,7 @@ class Message(Watch):
                 self.client.chat_update(channel=self.channel, ts=self.ts, text=self.title, blocks=self.blocks())
             else:
                 self.ts = self.client.chat_postMessage(channel=self.channel, thread_ts=self.thread, text=self.title, blocks=self.blocks())["ts"]
+                if self.keep and not self.over.is_set():
+                    self.keep.write_text(self.ts)
         except Exception as error:
             log_.warning("progress not shown: %s", type(error).__name__)

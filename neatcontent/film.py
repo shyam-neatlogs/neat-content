@@ -167,15 +167,56 @@ def show_plan(bot, job: jobs.Job, result: jobs.Result, plan: dict) -> None:
     (folder / f"plan-{number}.json").write_text(json.dumps(plan, indent=1))
     value = feedback.draft_value(job.user, f"film:{number}")
     text, blocks = plan_card(plan, value)
-    bot.client.chat_postMessage(channel=job.channel, thread_ts=job.thread, text=text, blocks=blocks)
-    if filmkit.ready():
-        queue(bot, "draw", job.user, job.channel, job.thread, number, job.team, job.ts)
+    for card in cards(folder):
+        if card["plan"] != number:
+            line = f"Plan {card['plan']}, replaced by plan {number}"
+            redo(bot, job.channel, card, line, [{"type": "context", "elements": [{"type": "plain_text", "text": line}]}])
+    keep_cards(folder, [])
+    post(bot, job.channel, job.thread, folder, number, text, blocks)
+    if filmkit.ready() and queue(bot, "draw", job.user, job.channel, job.thread, number, job.team, job.ts):
+        bot.client.chat_postMessage(channel=job.channel, thread_ts=job.thread, text="Another film is being made. I'll draw your storyboard right after it.")
+
+
+# The messages of this thread that carry film buttons. Only the newest question keeps them: a button left
+# behind on an older message would make the same film again, or an old plan.
+def cards(folder: Path) -> list[dict]:
+    try:
+        return [c for c in json.loads((folder / "cards.json").read_text()) if isinstance(c, dict)]
+    except (OSError, ValueError):
+        return []
+
+
+def keep_cards(folder: Path, found: list[dict]) -> None:
+    (folder / "cards.json").write_text(json.dumps(found))
+
+
+def redo(bot, channel: str, card: dict, text: str, blocks: list[dict]) -> None:
+    try:
+        bot.client.chat_update(channel=channel, ts=card["ts"], text=text, blocks=blocks)
+    except Exception as error:
+        log.warning("could not change an older message: %s", slackui._err(error))
+
+
+def plain(bot, channel: str, found: list[dict], skip: str = "") -> None:
+    """The same messages without their buttons."""
+    for card in found:
+        if card["blocks"] and card["ts"] != skip:  # no blocks: its buttons are gone already
+            redo(bot, channel, card, card["text"], [b for b in card["blocks"] if b["type"] != "actions"])
+
+
+def post(bot, channel: str, thread: str, folder: Path, number: int, text: str, blocks: list[dict]) -> None:
+    """Ask with buttons, and take the buttons off what we asked before."""
+    before = cards(folder)
+    sent = bot.client.chat_postMessage(channel=channel, thread_ts=thread, text=text, blocks=blocks)
+    plain(bot, channel, before)
+    keep_cards(folder, [{"ts": sent["ts"], "plan": number, "text": text, "blocks": blocks}] + [{**c, "blocks": []} for c in before])
 
 
 def queue(bot, kind: str, user: str, channel: str, thread: str, number: int, team: str = "", ts: str = "") -> int:
     job = jobs.Job(channel=channel, thread=thread, user=user, text=json.dumps({"plan": number}), ts=f"{ts or time.time()}.{kind}", team=team or bot.team, kind=kind)
     bot.remember(job)
-    ahead = bot.films.qsize() + (1 if bot.filming else 0)
+    others = [j for j in [*list(bot.films.queue), bot.filming] if isinstance(j, jobs.Job)]
+    ahead = sum((j.channel, j.thread) != (channel, thread) for j in others)  # your own storyboard is not somebody else's film
     bot.films.put(job)
     return ahead
 
@@ -188,6 +229,7 @@ def work(bot, job: jobs.Job) -> None:
     """One job from the film line: draw the storyboard, or make the film."""
     folder, number = folder_of(bot.home, job), int(json.loads(job.text)["plan"])
     say = lambda text, blocks=None: bot.client.chat_postMessage(channel=job.channel, thread_ts=job.thread, text=text, **({"blocks": blocks} if blocks else {}))
+    ask = lambda text: post(bot, job.channel, job.thread, folder, number, text, [{"type": "section", "text": {"type": "plain_text", "text": text}}, buttons(feedback.draft_value(job.user, f"film:{number}"))])
     started, watch = time.monotonic(), None
     try:
         plan = json.loads((folder / f"plan-{number}.json").read_text())
@@ -195,7 +237,8 @@ def work(bot, job: jobs.Job) -> None:
         if job.kind == "draw":
             if newest(folder) != number or (folder / f"film-{number}.asked").exists():
                 return  # changed again, or already approved: the film run draws what it needs
-            watch = live.Message(bot.client, job.channel, job.thread, "Drawing the storyboard", ["Characters", "One picture per shot", "Laying them out in order"])
+            watch = live.Message(bot.client, job.channel, job.thread, "Drawing the storyboard", ["Characters", "One picture per shot", "Laying them out in order"],
+                                 keep=folder / f"progress-draw-{number}")
             missing = filmkit.draw(plan, folder, jobs.thread_dir(job, bot.home), watch)
             watch.step(2)
             sheets = filmkit.storyboard(plan, folder, number)
@@ -205,10 +248,10 @@ def work(bot, job: jobs.Job) -> None:
                 {"file": str(p), "filename": f"storyboard-{i}.png", "title": f"{plan['title']}, storyboard {i}"} for i, p in enumerate(sheets, 1)])
             if newest(folder) == number and not (folder / f"film-{number}.asked").exists():
                 note = f" I couldn't draw shot {', '.join(map(str, missing))}; I'll try again when the film is made." if missing else ""
-                text = f"This is how it will look.{note} Happy with it?"
-                say(text, [{"type": "section", "text": {"type": "plain_text", "text": text}}, buttons(value)])
+                text = f"This is how it will look.{note} Make it, or change something?"
+                ask(text)
             return
-        watch = live.Message(bot.client, job.channel, job.thread, f"Making \u201c{plan['title']}\u201d", filmkit.STEPS)
+        watch = live.Message(bot.client, job.channel, job.thread, f"Making \u201c{plan['title']}\u201d", filmkit.STEPS, keep=folder / f"progress-film-{number}")
         film, stills = filmkit.make(plan, folder, jobs.thread_dir(job, bot.home), voices(bot.home), number, watch)
         watch.step(len(filmkit.STEPS))
         watch.finish("Film made")
@@ -221,10 +264,10 @@ def work(bot, job: jobs.Job) -> None:
         bot.store.event(job.user, job.channel, job.thread, f"film:{number}", "film_made", str(round(time.monotonic() - started)))
     except filmkit.Trouble as problem:
         log.warning("film stopped: %s", problem)
-        say(str(problem), [{"type": "section", "text": {"type": "plain_text", "text": str(problem)}}, buttons(feedback.draft_value(job.user, f"film:{number}"))])
+        ask(str(problem))
     except Exception:
         log.exception("film failed")
-        say("The film stopped before it was finished. Press Make the film again: finished parts are kept.")
+        ask("The film stopped before it was finished. Finished parts are kept, so trying again is quicker.")
     finally:
         if watch and not watch.over.is_set():
             watch.finish()
@@ -265,6 +308,8 @@ def on_press(bot, body: dict) -> None:
         bot.client.chat_update(channel=channel, ts=message.get("ts"), text=line, blocks=feedback.without_buttons(message.get("blocks"), line))
     except Exception as error:
         log.warning("could not mark the approval: %s", slackui._err(error))
+    plain(bot, channel, cards(folder), skip=message.get("ts"))
+    keep_cards(folder, [{**c, "blocks": []} for c in cards(folder)])
     ahead = queue(bot, "film", user, channel, thread, int(number), (body.get("team") or {}).get("id", ""))
     if ahead:
         bot.client.chat_postMessage(channel=channel, thread_ts=thread, text=f"In line. {ahead} ahead of this film.")

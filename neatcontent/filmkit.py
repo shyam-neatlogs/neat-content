@@ -136,6 +136,8 @@ def shot_prompt(plan: dict, shot: dict) -> str:
     seen = [c for c in plan["cast"] if re.search(rf"\b{re.escape(c['name'])}\b", text, re.I) or c["name"] == shot["who"] and shot["kind"] == "talk"]
     people = " ".join(f"{c['name']} is {c['looks']}." for c in seen)
     face = f" {shot['who']} faces the camera with the whole face and mouth clearly visible, near the centre." if shot["kind"] == "talk" else ""
+    if shot.get("text"):  # big words go at the top of the picture: no face may be there
+        face += " Everybody's head stays below the top quarter of the picture, which shows only plain background."
     return (f"Film still from a {plan['style']}. {shot['camera'] or 'Medium shot'}. {shot['see']}{face} {people} Place: {shot.get('place') or plan['world']}. "
             f"What the shot says wins over the place: something it calls gone, empty or broken is gone, empty or broken. {len(seen)} "
             f"of the reference people are in this shot, with the same faces, hair and exactly the same clothes, also in the dark; everybody "

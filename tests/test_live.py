@@ -81,6 +81,20 @@ class Live(unittest.TestCase):
         watch.finish()
         self.assertFalse(watch.thread_.is_alive())
 
+    def test_a_restart_goes_on_in_the_same_message_and_a_stop_shows_where(self):
+        keep = Path(tempfile.mkdtemp()) / "progress"
+        first = live.Message(Client(), "C", "1", "Making", ["Pictures", "Voices"], every=60, keep=keep)
+        first.step(0)
+        client = Client()
+        again = live.Message(client, "C", "1", "Making", ["Pictures", "Voices"], every=60, keep=keep)
+        again.step(0)
+        self.assertEqual((client.posts, client.edits[0]["ts"]), ([], "1.1"))
+        self.assertIn("Carrying on", text(again.blocks()))
+        again.finish()
+        self.assertIn(live.ICON[live.FAILED] + " Pictures", text(again.blocks()))
+        self.assertFalse(keep.exists())
+        first.over.set()
+
     def test_a_long_film_fits_and_markup_in_a_plan_is_harmless(self):
         watch = live.Message(Client(), "C", "1", "Making <!channel>", ["Pictures"], every=60)
         watch.step(0)

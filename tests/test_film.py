@@ -98,6 +98,11 @@ class FilmTests(unittest.TestCase):
         self.assertEqual(blocks[-1]["type"], "actions")
         self.assertTrue(all(len(b["text"]["text"]) <= 3000 for b in blocks if b.get("text")))
 
+    def test_big_words_get_room_above_the_heads(self):
+        plan = self.plan()
+        self.assertIn("top quarter", filmkit.shot_prompt(plan, plan["shots"][0]))
+        self.assertNotIn("top quarter", filmkit.shot_prompt(plan, plan["shots"][1]))
+
     def test_nothing_is_made_until_the_owner_presses_once(self):
         self.ask()
         self.assertEqual([j.kind for j in list(self.bot.films.queue)], ["draw"])
@@ -108,6 +113,32 @@ class FilmTests(unittest.TestCase):
         film.on_press(self.bot, press)
         self.assertEqual([j.kind for j in list(self.bot.films.queue)], ["draw", "film"])
         self.assertIn("Already on it.", self.whispers)
+
+    def updates(self):
+        return [kw for kind, kw in self.slack.calls if kind == "update"]
+
+    def test_only_the_newest_question_keeps_its_buttons(self):
+        self.ask()
+        job = self.bot.films.get()
+        folder = film.folder_of(self.home, job)
+        before = len(self.updates())
+        film.post(self.bot, job.channel, job.thread, folder, film.newest(folder), "Make it?", [film.buttons("U1|film:1")])
+        changed = self.updates()[before:]
+        self.assertEqual(len(changed), 1)  # the plan stays readable, without buttons
+        self.assertGreater(len(changed[0]["blocks"]), 3)
+        self.assertNotIn("actions", [b["type"] for b in changed[0]["blocks"]])
+        film.post(self.bot, job.channel, job.thread, folder, film.newest(folder), "Again?", [film.buttons("U1|film:1")])
+        self.assertEqual(len(self.updates()) - before, 2)  # a message without buttons is left alone
+        self.ask("<@UBOT> make shot 2 shorter", ts="100.2")
+        self.assertIn("replaced by plan", self.updates()[-1]["text"])
+
+    def test_a_crash_offers_the_button_it_talks_about(self):
+        self.ask()
+        film.on_press(self.bot, click(self.slack, film.MAKE))
+        self.bot.films.get()
+        with mock.patch.object(filmkit, "make", side_effect=ValueError("boom")), mock.patch.object(film.log, "exception"):
+            film.work(self.bot, self.bot.films.get())
+        self.assertIn("Make the film", buttons(self.slack))
 
     def test_an_old_plan_cannot_be_made_after_a_change(self):
         self.ask()

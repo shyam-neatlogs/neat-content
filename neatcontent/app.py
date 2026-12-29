@@ -83,7 +83,7 @@ class Bot:
         self.queue: queue.Queue[jobs.Job] = queue.Queue()
         self.busy = False
         self.films: queue.Queue[jobs.Job] = queue.Queue()  # films take minutes: they wait in a line of their own
-        self.filming = False
+        self.filming = None  # the film job being worked on
         self.names: dict[str, str] = {}
         self.me = None
         self.team = ""  # our workspace, from auth.test: streaming in channels needs it
@@ -572,14 +572,14 @@ class Bot:
     def film_worker(self, pause: float = 2.0) -> None:
         while True:
             job = self.films.get()
-            self.filming = True
+            self.filming = job
             try:
                 film.work(self, job)
             except Exception:
                 log.exception("film worker error")
                 time.sleep(pause)
             finally:
-                self.filming = False
+                self.filming = None
                 self.films.task_done()
 
     def worker(self, pause: float = 2.0) -> None:
