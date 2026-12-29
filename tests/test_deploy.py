@@ -180,6 +180,37 @@ class ApproveTest(unittest.TestCase):
             agent37.approve("Create a machine.", "CREATE", "CREATE")
 
 
+class CheckOnTheMachineTest(unittest.TestCase):
+    """The sandbox check must be able to pass on the machine, where the code is root-owned and only
+    Slack and Claude can be reached, without getting easier to pass anywhere."""
+
+    def setUp(self):
+        sys.path.insert(0, str(ROOT / "scripts"))
+        import check_sandbox
+        self.check = check_sandbox
+
+    def test_the_network_probe_uses_a_host_the_machine_may_reach(self):
+        host = re.search(r"https://([^/ ]+)", self.check.NET_URL).group(1)
+        self.assertIn(host, agent37.HOSTS)
+        self.assertTrue(any(self.check.NET_URL in c for c in self.check.probes(Path("/a"), [], Path("/b"))))
+
+    def test_write_control_needs_one_folder_that_is_writable_outside(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            voice, code = Path(tmp) / "voice", Path(tmp) / "code"
+            voice.mkdir(), code.mkdir()
+            canary = Path(tmp) / "c"
+            canary.write_text("x")
+            code.chmod(0o555)
+            try:
+                with mock.patch.object(self.check, "NET_URL", "https://127.0.0.1:9/"):
+                    both = self.check.controls(canary, canary, [voice / "m", code / "m"])
+                    none = self.check.controls(canary, canary, [code / "m"])
+            finally:
+                code.chmod(0o755)
+            self.assertTrue(both["write"])
+            self.assertFalse(none["write"])
+
+
 class VoiceUploadTest(unittest.TestCase):
     def test_packs_one_voice_folder_and_nothing_else(self):
         with tempfile.TemporaryDirectory() as tmp:

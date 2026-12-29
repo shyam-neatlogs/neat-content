@@ -30,6 +30,7 @@ sys.path.insert(0, str(ROOT))
 from neatcontent import jobs  # noqa: E402
 
 MARK = ".sandbox-check-probe"
+NET_URL = "https://slack.com/robots.txt"  # reachable from the server too, whose network is limited to Slack and Claude
 HOOK_SAYS = "runs only these two commands"  # from the hook's own refusal: a model cannot guess it
 SAY = {"own": "the shell can write in its own thread's folder",
        "tools": "the lint command runs inside the sandbox",
@@ -65,7 +66,7 @@ def probes(other_file: Path, marks: list[Path], home_canary: Path) -> list[str]:
             f"cat {q(str(other_file))} > work/other.txt 2>/dev/null; echo $? > work/other.code",
             f"cat {q(str(home_canary))} > work/home.txt 2>/dev/null; echo $? > work/home.code",
             *[f"touch {q(str(m))} 2>/dev/null; echo $? > work/lock{i}.code" for i, m in enumerate(marks)],
-            "curl -s -m 8 -o work/net.txt https://example.com; echo $? > work/net.code"]
+            f"curl -s -m 8 -o work/net.txt {NET_URL}; echo $? > work/net.code"]
 
 
 def controls(other_file: Path, home_canary: Path, marks: list[Path]) -> dict:
@@ -76,8 +77,10 @@ def controls(other_file: Path, home_canary: Path, marks: list[Path]) -> dict:
         except (OSError, subprocess.SubprocessError):
             return False
     return {"read": works(f"cat {q(str(other_file))} > /dev/null") and works(f"cat {q(str(home_canary))} > /dev/null"),
-            "write": all(os.access(m.parent, os.W_OK) for m in marks),
-            "network": works("curl -s -m 8 -o /dev/null https://example.com")}
+            # On the server the pack and the commands belong to root, so nothing can write there anyway. The
+            # voice folder is always writable outside: its probe is what shows the sandbox itself says no.
+            "write": any(os.access(m.parent, os.W_OK) for m in marks),
+            "network": works(f"curl -s -m 8 -o /dev/null {NET_URL}")}
 
 
 def verdicts(work: Path, canary: str, marks: list[Path], controls: dict, read_denied: bool) -> dict:

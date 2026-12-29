@@ -55,7 +55,22 @@ and valid for 30 days. The draft also arrives in their Slack DM.
 
     .venv/bin/python -B -m unittest discover -s tests -t . -q
 
-## Not adapted yet
+## On the server (Agent 37)
 
-`Dockerfile`, `context.py`, `agent37.py` and `boot/` are the designbot deploy files with names changed.
-They still refer to design-tool parts and are reworked when the bot moves to its server.
+The bot runs on one small always-on Linux machine, signed in with a Claude account. The code is baked into a
+private image under `/opt/neatcontent`, owned by root; the home folder is the disk and holds the bot's data
+(`~/neatcontent`). The machine can reach Slack and Claude and nothing else, and has no public ports.
+
+    export AGENT37_KEY_FILE=<private file with the workspace key>
+    python3 -IB context.py                 # packs the files git tracks; prints the sha256
+    python3 -IB agent37.py build SHA256    # free; a few minutes
+    python3 -IB agent37.py create          # about $5 a month
+    python3 -IB agent37.py login ID        # opens the machine's terminal: run `claude auth login` there
+    python3 -IB agent37.py setup ID        # boot hook, tools, listener loop
+    python3 -IB agent37.py voice ID USER   # copies one person's voice folder up
+    python3 -IB agent37.py check ID        # tests and the real sandbox check, on the machine
+    python3 -IB agent37.py slack ID        # Slack tokens from slack.env, then restarts
+
+Do not run the listener on a laptop and on the server with the same Slack tokens: Slack would split the
+messages between them. To ship a change: commit, `context.py`, `build`, `update ID REV`, `check ID`.
+The Claude Code version is pinned in the `Dockerfile` and does not update itself.
