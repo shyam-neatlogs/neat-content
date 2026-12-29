@@ -82,6 +82,9 @@ TOOLS = [
 ]
 
 
+IDENTITY_TOOL = {"name": "whoami", "description": "Check which Slack identity owns this token.",
+                 "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False}}
+
 PROFILE_TOOL = {
     "name": "propose_voice",
     "description": "Send your own public-safe work topic and writing sample for private review. Only the author can save it with Remember.",
@@ -193,6 +196,8 @@ class Api:
         return {"voice": voice.show(folder, platform, topic, kind=kind) if folder else voice.NO_PERSONA}
 
     def call(self, user: str, name: str, args: dict) -> dict:
+        if engine.enabled() and name == "whoami":
+            return {"slack_id": user}
         if engine.enabled() and name in ("record_outcome", "content_sweep"):
             try:
                 return outcomes.call(self.store, user, name, args)
@@ -266,7 +271,7 @@ def answer(api: Api, user: str, message: dict) -> dict | None:
     if method == "ping":
         return ok({})
     if method == "tools/list":
-        return ok({"tools": TOOLS + ([PROFILE_TOOL, *outcomes.TOOLS] if engine.enabled() else [])})
+        return ok({"tools": TOOLS + ([PROFILE_TOOL, IDENTITY_TOOL, *outcomes.TOOLS] if engine.enabled() else [])})
     if method == "tools/call":
         try:
             args = params.get("arguments") or {}

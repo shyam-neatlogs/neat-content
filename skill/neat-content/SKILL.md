@@ -174,3 +174,10 @@ plain, short, lowercase. Evidence must be an exact phrase from the current
 requester’s latest correction. Skip facts, quotes from others, temporary changes,
 ambiguous feedback and preferences that belong in the explicit remember flow.
 The bot asks privately on approval. Never promise that approval alone teaches a rule.
+
+For X and LinkedIn, treat the brief as evidence. Unless the author requests
+exact wording, compose a fresh first sentence. Try the specific consequence,
+a useful check, or an unanswered question when the author's style calls for
+one. Put essential caveats such as a simulation in the opening paragraph.
+When lint reports copied-opening, rewrite the lead and rerun lint. Preserve
+the user's quoted wording when explicitly requested.

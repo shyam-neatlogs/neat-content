@@ -358,3 +358,33 @@ class EngineTests(unittest.TestCase):
         self.assertNotIn("Slack", draft["next"])
         listing = mcp.answer(self.api, "U1", {"id": 1, "method": "tools/list"})
         self.assertNotIn("Slack DM", str(listing["result"]["tools"]))
+
+    def test_new_choice_replaces_incompatible_opening_and_undo_restores_it(self):
+        from neatcontent import engine
+
+        for suggestion in ("Lead with the failure", "Open with a question"):
+            engine.propose(self.bot, "U1", {"style": suggestion, "kind": "orig", "platform": "x"}, suggestion)
+            self.press(engine.ACCEPT)
+        self.assertIn("Open with a question", self.context())
+        self.assertNotIn("Lead with the failure", self.context())
+        self.assertIn("replace", str(self.client.calls).lower())
+        self.press(engine.REVERT)
+        self.assertIn("Lead with the failure", self.context())
+        self.assertNotIn("Open with a question", self.context())
+
+    def test_evidence_counts_independent_threads_once_and_respects_skip(self):
+        for idx, thread in enumerate(["100.1", "100.1", "101.1"]):
+            self.bot.runner = writer(["headline #release", "headline"])
+            for ask in ("write a post", "Drop hashtags"):
+                self.i = getattr(self, "i", 0) + 1
+                self.bot.on_mention(
+                    {"user": "U1", "channel": "D1", "thread_ts": thread, "ts": str(200 + self.i), "text": ask}
+                )
+                self.bot.work_one()
+            self.bot.learn_from_approval("U1", "A", "D1", thread, "D1:" + str(200 + self.i))
+            if idx == 0:
+                self.press("neatcontent_learn_decline")
+        cards = [kw for k, kw in self.client.calls if k == "post" and "neatcontent_learn_accept" in str(kw)]
+        self.assertEqual(len(cards), 2)
+        self.assertIn("2 separate threads", str(cards[-1]))
+        self.assertNotIn("Avoid hashtags", self.context())

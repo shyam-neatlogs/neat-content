@@ -50,3 +50,46 @@ uv run --isolated --python 3.12 python -B scripts/voice_audit.py ~/Downloads/abh
 ```
 
 The audit reads one author’s sample files directly from the ZIP and prints aggregate statistics. It excludes quoted text, held-out material and other authors. The numbers describe the supplied sample, including historical posts. They do not define a required voice for the team.
+
+## Review a change to the writer
+
+Use a fresh directory for every new model or prompt. The paired pilot runs **40 model calls** with synthetic facts. Both arms get the same starter work sample. The intervention adds one format-specific preference per platform. No Slack, saved staff profiles or held-out posts are inputs. Run from the checkout root with the same sandbox proof as the local console.
+
+```sh
+export NEATCONTENT_HOME="$PWD/data/pilot" NEATCONTENT_MODEL=sonnet NEATLOGS_ENDPOINT=''
+uv run --isolated --python 3.12 --with-requirements requirements.txt python -B scripts/quality_pilot.py data/experiment
+uv run --isolated --python 3.12 --with-requirements requirements.txt python -B scripts/review_drafts.py data/experiment
+```
+
+Open `data/experiment/review.html`. Reviewers can choose A, B or neither and save notes. The page works offline and reveals arm totals only after the last decision. It is an informal blind review. A reviewer inspecting the page source could recover the mapping. No reviewer data is uploaded or merged into a profile.
+
+An empty generation stops new work. To finish the same run later, add `--resume` to the generation command. To compare a revised writer against a previous run, pass `--before data/experiment` to the review command with the **new** folder as its positional argument. Only nonempty drafts for the same brief, platform and preference condition are paired. Check unpaired counts and preserve original results. Repeated briefs measure a regression fix, not generalization to unseen work.
+
+Machine checks flag missing simulation language, unexpected digits, missing keywords, length and accidental inclusion of a private test marker. People must still check factual accuracy and personal fit. The revised lint pass warns if the draft copies its first five words from the current request. The prompt asks for a different opening while preserving qualifications and requested exact wording.
+
+## Try discovery without a second Slack bot
+
+Run `node --test scout/collector.test.mjs` and the Python `tests.test_suggestions` suite for the complete fake-Slack flow, including the choice to request a private reply. Use a recent Node release with native TypeScript and node:sqlite support. The collector was tested with Node 26.
+
+```sh
+node scout/collector.mjs "AI agents" "observability"
+```
+
+This queries Hacker News with only the supplied public keywords. Never supply private work notes. Scout's supplied HN source, types and scoring modules are in `scout/`. The adapter stores seven days of local history and exports stories at least three times the baseline in `data/scout/candidates.json`. Review relevance before copying only accepted rows as a JSON array to `scout-reviewed.json` under the bot's data directory. No source links are fetched by the bot. The pilot does not connect to an X account, run Scout's listener or use any posting automation.
+
+On a separately approved test deployment, the existing Slack listener starts its suggestion worker only when **both** `NEATCONTENT_ENGINE=1` and `NEATCONTENT_SUGGESTIONS=1` are set. Leave suggestions off until consent, workspace access and DM handling have been verified. The laptop console does not run this worker.
+
+| Private DM | Effect |
+|---|---|
+| Follow topics: retry, agent reliability | Replace your subscriptions. Choose topics yourself. No one else's profile is queried. |
+| Share post: https://x.com/example/status/123 \| A test for retry failures | Preview the canonical link and public summary. Only your confirmation makes them eligible. The author attests to ownership. |
+| Withdraw post: https://x.com/example/status/123 | Invalidate future matches and unused buttons. Existing DMs remain visible. |
+| Stop suggestions | Remove subscriptions and cancel open cards. |
+
+Each check runs every 15 minutes on weekdays during 09:00–18:00 in `NEATCONTENT_SUGGESTION_TZ`, default Asia/Kolkata. Caps are one in 24 hours and two in seven days per recipient. A story expires after 48 hours. Failed sends consume a slot to avoid duplicates. Replies or quotes require the recipient's click. Never use prompts to organize coordinated promotion.
+
+## Team connection
+
+An operator must first provision a private route to the existing loopback MCP service and distribute separate revocable personal tokens. Only use a trusted team endpoint. Run `python3 scripts/team_client.py --user YOUR_SLACK_ID --check` with the approved local tunnel, or pass `--endpoint https://approved-private-host/mcp`. Paste the personal token at the hidden prompt. The client checks identity and rejects redirects or a mismatched account. Omit `--check` to open the Claude Code client project. Keep tokens off the command line, out of Git and away from untrusted projects. The launcher does not provision infrastructure or change the VM.
+
+Repeated preferences are counted once per thread and format. A conflicting question-first or failure-first preference explains what will change before Remember. Undo restores the prior choice. These are profile updates. They do not retrain the model.

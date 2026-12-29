@@ -40,9 +40,10 @@ def enabled():
 
 
 def init(store):
-    from . import outcomes
+    from . import outcomes, suggestions
 
-    store.run(lambda db: db.executescript(SCHEMA + outcomes.SCHEMA))
+    store.run(lambda db: db.executescript(SCHEMA + outcomes.SCHEMA + suggestions.SCHEMA))
+    store.add_column("voice_reviews", "accepted", "real")
 
 
 def work_entry(work, example):
@@ -74,11 +75,31 @@ def actions(user, ident, saved=False):
     return {"type": "actions", "elements": buttons}
 
 
+def current_memory(rows):
+    """Most recently accepted opening wins for each format. Keep older choices for undo."""
+    result = []
+    opening = set()
+    for item in rows:
+        key = (item.get("platform"), item.get("kind"))
+        if item.get("style") in ("Lead with the failure", "Open with a question"):
+            if key in opening:
+                continue
+            opening.add(key)
+        result.append(item)
+    return result
+
+
 def propose(bot, user, item, source, why=""):
     from .learn import section
 
     source = str(source)
     with bot.lock:
+        if "style" in item:
+            active = current_memory([entry for _, entry in entries(bot, user)])
+            if item in active:
+                return
+            if len(current_memory([item, *active])) == len(active):
+                why += "\nThis will replace your current opening preference for this format. Undo restores it."
         ident = bot.store.run(
             lambda db: db.execute(
                 "insert or ignore into voice_reviews(user,source,created,payload,status) values(?,?,?,?, 'pending') returning id",
@@ -101,7 +122,8 @@ def propose(bot, user, item, source, why=""):
 
 def entries(bot, user):
     rows = bot.store.rows(
-        "select id,payload from voice_reviews where user=? and status='saved' order by id desc", user
+        "select id,payload from voice_reviews where user=? and status='saved' order by coalesce(accepted,created) desc,id desc",
+        user,
     )
     return [(r["id"], json.loads(r["payload"])) for r in rows]
 
@@ -129,12 +151,17 @@ def decide(bot, user, action, ident, name):
                 data["source"] = "reviewed work and preferences" if memory else "rules they confirmed in Slack"
                 profile.write_text(json.dumps(data, indent=1))
             tmp = folder / ".reviewed.tmp"
-            tmp.write_text(json.dumps(memory, ensure_ascii=False))
+            tmp.write_text(json.dumps(current_memory(memory), ensure_ascii=False))
             tmp.replace(folder / "reviewed.json")
         bot.store.run(
             lambda db: db.execute(
-                "update voice_reviews set status=?, payload=? where id=?",
-                ("saved" if keep else "removed", row["payload"] if keep else "", row["id"]),
+                "update voice_reviews set status=?, payload=?,accepted=? where id=?",
+                (
+                    "saved" if keep else "removed",
+                    row["payload"] if keep else "",
+                    time.time() if keep else None,
+                    row["id"],
+                ),
             )
         )
         return keep
@@ -307,6 +334,15 @@ def review(bot, user, channel, thread, key):
         why = f"{revisions} · draft lengths in words · {counts}"
         for lesson in lessons[-2:]:
             item = {"platform": platform, "kind": chain[-1]["format"], "style": lesson}
-            if any(existing == item for _, existing in entries(bot, user)):
-                continue
-            propose(bot, user, item, f"edit:{key}:{platform}:{lesson}", why)
+            # One review per author, thread, style and format. Count reviewed
+            # evidence only, never the number of times a button was clicked.
+            marker = json.dumps([platform, chain[-1]["format"], lesson], separators=(",", ":"))
+            source = f"edit:{marker}:{channel}:{thread}"
+            prior = bot.store.rows(
+                "select count(*) n from voice_reviews where user=? and instr(source,?)=1 and source!=?",
+                user,
+                f"edit:{marker}:",
+                source,
+            )[0]["n"]
+            reason = why + (f" · observed in {prior + 1} separate threads" if prior else "")
+            propose(bot, user, item, source, reason)

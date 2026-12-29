@@ -79,6 +79,15 @@ def check(text: str, platform: str, rules: dict, person: dict | None = None) -> 
     return found
 
 
+def copied_opening(post: str, ask: str) -> bool:
+    """Spot a copied lead without logging the possibly private source text."""
+    if re.search(r"\b(verbatim|word for word|exact words|exactly as|keep the opening|start with|open with)\b", ask, re.I):
+        return False
+    opening = re.findall(r"\w+", post.casefold())[:5]
+    source = " ".join(re.findall(r"\w+", ask.casefold()))
+    return len(opening) == 5 and " " + " ".join(opening) + " " in " " + source + " "
+
+
 def main(argv) -> int:
     parser = argparse.ArgumentParser(prog="lint", description="Check a draft before it is shown.")
     parser.add_argument("--platform", required=True)
@@ -101,6 +110,12 @@ def main(argv) -> int:
             errors += 1
             continue
         found = check(text, args.platform, rules, person)
+        if args.platform in ("x", "linkedin"):
+            for n, post in enumerate(split_posts(text), 1):
+                if copied_opening(post, os.getenv("NEATCONTENT_ASK", "")):
+                    found.append({"severity": "warn", "id": "copied-opening", "post": n,
+                                  "message": "Your opening repeats the brief. Lead with the consequence or an "
+                                             "actionable check in your own words. Keep evidence and caveats intact."})
         many = len(split_posts(text)) > 1
         for f in found:
             where = f" (post {f['post']})" if many else ""

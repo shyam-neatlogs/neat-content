@@ -22,7 +22,7 @@ import time
 import urllib.request
 from pathlib import Path
 
-from . import engine, feedback, jobs, personas, samples, slackui
+from . import engine, feedback, jobs, personas, samples, slackui, suggestions
 
 log = logging.getLogger("neatcontent.learn")
 
@@ -303,6 +303,9 @@ def on_message(bot, event: dict) -> bool:
     user, channel = event.get("user", ""), event["channel"]
     thread = event.get("thread_ts") or event["ts"]
     raw = jobs.clean_ask(event.get("text", ""))
+    if engine.enabled() and suggestions.enabled() and suggestions.message(
+            bot, user, channel, event["ts"], (event.get("text") or "").strip() if channel.startswith("D") else raw):
+        return True
     if engine.enabled() and engine.on_message(bot, user, channel, event["ts"], raw):
         return True
     bare = URL.sub("", raw).strip()
@@ -383,7 +386,7 @@ def work(bot, job: jobs.Job) -> jobs.Result:
 
 def forget(bot, user: str) -> None:
     def erase(db):
-        for table in ("voice_reviews", "writing_turns", "post_outcomes"):
+        for table in ("voice_reviews", "writing_turns", "post_outcomes", "interests", "stories", "suggestions"):
             if db.execute("select 1 from sqlite_master where type='table' and name=?", (table,)).fetchone():
                 db.execute(f"delete from {table} where user=?", (user,))
     bot.store.run(erase)
@@ -416,7 +419,11 @@ def on_press(bot, body: dict) -> None:
         except Exception as error:
             log.warning("could not update the message: %s", slackui._err(error))
 
-    if engine.enabled() and aid in (engine.ACCEPT, engine.DECLINE, engine.REVERT):
+    if engine.enabled() and suggestions.enabled() and aid.startswith(suggestions.PREFIX):
+        line = suggestions.press(bot, user, channel, thread, action, rest, aid)
+        if line:
+            replace(line)
+    elif engine.enabled() and aid in (engine.ACCEPT, engine.DECLINE, engine.REVERT):
         saved = engine.decide(bot, user, aid, rest, name)
         if saved is True:
             bot.client.chat_update(channel=channel, ts=message.get("ts"), text="Saved for your drafts.",

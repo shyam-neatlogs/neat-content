@@ -20,7 +20,7 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
-from . import choices, edit, engine, feedback, film, jobs, learn, mcp, personas, progress, slackui
+from . import choices, edit, engine, feedback, film, jobs, learn, mcp, personas, progress, slackui, suggestions
 from .store import Store
 
 log = logging.getLogger("neatcontent")
@@ -677,6 +677,8 @@ def main() -> None:
     resumed = bot.resume()
     if resumed:
         log.info("picked up %d job(s) from before the restart", resumed)
+    if engine.enabled() and suggestions.enabled():
+        threading.Thread(target=suggestions.worker, args=(bot,), daemon=True, name="suggestions").start()
     threading.Thread(target=bot.worker, daemon=True, name="jobs").start()
     threading.Thread(target=bot.film_worker, daemon=True, name="films").start()
     log.info("neat-content bot connecting over Socket Mode")
