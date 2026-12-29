@@ -190,7 +190,7 @@ def build(expected):
     existing = request("GET", f"{API}/templates/{TEMPLATE}", missing=True)
     print("Existing image revision:", existing and existing.get("revision"))
     created = request("POST", f"{API}/template-builds", {"name": TEMPLATE, "size_bytes": len(payload)},
-                      idempotency="neatcontent-" + digest)
+                      idempotency=f"neatcontent-{digest}-{int(time.time())}")  # the same files again after a failed build is a new build
     print("Build", created["id"], flush=True)
     request("PUT", created["upload_url"], payload)
     resource = f"{API}/template-builds/{created['id']}"
