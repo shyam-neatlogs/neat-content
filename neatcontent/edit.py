@@ -133,7 +133,7 @@ video.full,img.full{object-fit:cover}
 .byline b{border-radius:50%;width:102px;height:102px;background:#263039;display:grid;place-items:center;overflow:hidden}
 .byline img{width:100%;height:100%;object-fit:cover}
 .byline small{margin-left:auto;color:#bfc4cb;font-weight:500;font-size:36px}
-.copy{position:absolute;left:6%;top:47%;transform:translateY(-50%);font-weight:650;letter-spacing:-.045em;line-height:1.05}
+.copy{position:absolute;left:6%;top:47%;font-weight:650;letter-spacing:-.045em;line-height:1.05}
 .copy small{display:block;letter-spacing:.02em;font-size:36px;font-weight:550;color:#72d9b0;margin-bottom:24px}
 .window{position:absolute;overflow:hidden;border-radius:22px;background:#191e24}
 .window .page{box-shadow:none}.window .spot{box-shadow:0 0 0 2px #66d8ac,0 0 0 4000px rgba(8,12,26,.72)}
@@ -184,7 +184,7 @@ S.forEach((s,i)=>{
   if(s.punch) tl.set('#in'+i,{scale:1+.24*s.zoom},s.at+s.punch);
   if(s.still) tl.fromTo('#in'+i,{scale:1.02},{scale:1.02+.08*s.zoom,duration:s.dur,ease:'none'},s.at);
   if(s.brief){
-    tl.fromTo(m+' .copy',{opacity:.25,y:18},{opacity:1,y:0,duration:.32,ease:'power2.out'},s.at);
+    tl.fromTo(m+' .copy',{opacity:.25,y:18,yPercent:-s.lift},{opacity:1,y:0,yPercent:-s.lift,duration:.32,ease:'power2.out'},s.at);
     if(s.markers) tl.fromTo(m+' .markers div',{opacity:0,y:20},{opacity:1,y:0,duration:.32,stagger:.12,ease:'power2.out'},s.at+.08);
     else if(!s.hold) tl.fromTo(m+' .window',{scale:.96,opacity:.4},{scale:1,opacity:1,duration:.38,ease:'power2.out'},s.at);
   }
@@ -292,10 +292,10 @@ def layout(plan: dict, shot: dict, page: dict, inner: str, w: int, files: dict, 
     inset = f'<div class="window" style="{window}">{inner}</div>'
     if shot.get("milestones"):
         cells = "".join(f'<div><b>{m["value"]}</b><i></i><small>{esc(m["label"])}</small></div>' for m in shot["milestones"])
-        position = "left:6%;top:47%;width:88%" if tall else "left:51%;top:34%;width:43%"
+        position = "left:6%;top:42%;width:88%" if tall else "left:51%;top:34%;width:43%"
         inset = f'<div class="markers" style="{position}">{cells}</div>'
     return (f'<div class="brief"><div class="byline">{badge}{name}<small>neatlogs</small></div>'
-            f'<div class="copy" style="font-size:{size}px;top:{20 if tall else 47}%;width:{87 if tall else 42}%">'
+            f'<div class="copy" style="font-size:{size}px;top:{26 if tall else 47}%;width:{87 if tall else 42}%">'
             f'<small>{label}</small>{copy}</div>{inset}'
             '<div class="rule"></div></div>')
 
@@ -485,7 +485,7 @@ def scene(plan: dict, shots: list[dict], base: float, w: int, h: int, opens: boo
                     cues.append(("click", p["cursor"]["click"]))
             layer = f'<div class="page" id="p{i}" style="width:{p["w"]}px;height:{p["h"]}px;border-radius:16px">{inner}{marks}{hand}</div>'
             if direction.editorial(plan):
-                d.update(brief=True, hold=s.get("hold"), markers=bool(s.get("milestones")))
+                d.update(brief=True, lift=100 if tall else 50, hold=s.get("hold"), markers=bool(s.get("milestones")))
                 if s.get("milestones") or s.get("portrait") and s.get("badge"):
                     d.pop("page")
                 elif not s.get("hold"):
