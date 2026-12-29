@@ -58,7 +58,8 @@ you assumed. Never paste the scenes into your message.
 
 ## Real product screens
 - `"kind": "screen"` shows a real screen and nothing else may show the product. `file` is `inputs/<name>` for a picture or a
-  recording attached in the thread, or `screens/<name>` from `screens/index.json` in the pack, which says what each one shows.
+  recording attached in the thread, or `screens/<name>` from `screens/index.json` in the pack. Read that
+  file before you plan any film about incidents or experiments: it says what each screen shows, which numbers are real, and names its places.
   Look at a picture before you use it. Never use one that shows a customer.
 - `look`: where the camera goes, up to three places in order. Each is `[left, top, width, height]` as parts of the picture from 0 to
   1, or a name from the index. Measure them on the picture: a button, one row, one number. The camera pushes in until that place

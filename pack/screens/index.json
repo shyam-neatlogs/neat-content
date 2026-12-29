@@ -1,0 +1,15 @@
+{
+ "about": "Real neatlogs screens from one real run in our own test project on 8 and 9 Dec 2026. No customer data. The incident: a support copilot told loyalty members their orders can't be returned after 30 days, though members have 60. Only claim what a screen shows. In this run a person had not clicked to start the experiment, so never say that a person did, and never say that it always starts by itself.",
+ "incident.jpg": {
+  "shows": "The incident page. Title: Copilot tells loyalty members their orders can't be returned after 30 days. 4 traces failed this way. Priority High. Possible cause: the returns tool compares the days since delivery against 30 for every customer and never reads the member flag.",
+  "places": {"title": [0.02, 0.07, 0.495, 0.1], "failed bar": [0.545, 0.31, 0.11, 0.18], "what happened": [0.04, 0.55, 0.62, 0.14], "cause": [0.045, 0.645, 0.56, 0.05], "high priority": [0.713, 0.203, 0.275, 0.07]}
+ },
+ "experiment-race.mp4": {
+  "shows": "The experiment page, sped up, 14 seconds. 0 to 1 s: your agent today passes 3 of 7, idea 1 is running, idea 2 has 3 of 7. From 1 s idea 1 has crashed and round 2 starts. From 5 s idea 4 is kept with 6 of 7. 5 to 9 s: more rounds, no better idea. 9 to 14 s: the proof on 10 hidden cases is running. Use from_second to start at the right moment.",
+  "places": {"race": [0.01, 0.48, 0.745, 0.22], "ideas one and two, from 1 to 5 s": [0.24, 0.5, 0.14, 0.18], "idea four, from 5 to 7 s": [0.31, 0.51, 0.13, 0.11], "hidden proof, from 9 s": [0.635, 0.55, 0.11, 0.14]}
+ },
+ "experiment-proven.jpg": {
+  "shows": "The finished experiment. Green word: Proven. Proven on 10 hidden cases: 0% to 60%, fixed 6, broke 0. Proof box: idea 4 has 6 of 10, your agent today 0 of 10, 6 fixed, 4 still failing. Idea 1 crashed, idea 2 has 3 of 7, idea 4 kept with 6 of 7. Pull request #3 is open. Money $1.27 of $5.00. Took 45 min.",
+  "places": {"race": [0.012, 0.5, 0.735, 0.22], "idea two": [0.138, 0.545, 0.108, 0.062], "idea one crashed": [0.138, 0.605, 0.108, 0.062], "idea four": [0.263, 0.575, 0.107, 0.063], "proof": [0.637, 0.567, 0.108, 0.148], "proven": [0.782, 0.012, 0.21, 0.08], "pull request": [0.782, 0.345, 0.21, 0.085], "cost and time": [0.77, 0.455, 0.225, 0.13]}
+ }
+}

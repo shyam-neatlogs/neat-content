@@ -196,7 +196,7 @@ def page_of(shot: dict, w: int, h: int, at: float) -> dict:
     first, room = 0.55, shot["dur"] - 0.55
     for k, (x, y, bw, bh) in enumerate(shot["look"]):
         bx, by, bw, bh = x * rest_w, y * height, bw * rest_w, bh * height
-        z = min(w * (0.86 if tall else 0.62) / bw, h * 0.5 / bh, 3.4)
+        z = min(w * (0.86 if tall else 0.62) / bw, h * 0.5 / bh, 4.0)
         z = max(z, 1.12)
         move = min(0.8, room / n * 0.4)
         # the page always covers the frame: never slide past its edge
