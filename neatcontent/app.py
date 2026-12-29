@@ -20,7 +20,7 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
-from . import briefs, choices, crew, edit, engine, feedback, film, jobs, learn, mcp, personas, progress, slackui, suggestions
+from . import briefs, camera, choices, crew, edit, engine, feedback, film, jobs, learn, mcp, personas, progress, slackui, suggestions
 from .store import Store
 
 log = logging.getLogger("neatcontent")
@@ -330,16 +330,23 @@ class Bot:
             kwargs = {"runner": self.runner} if self.runner else {}
             scripted = job.kind in ("brief", "internal", "analysis", "suggestion")
             context = "" if scripted and (job.ts == job.thread or job.kind == "suggestion") else self.context(job)
-            notes = ""
-            if not scripted:
+            notes, clip = "", None
+            if not scripted and camera.wanted(self.home, job):
+                clip = camera.record(self, job, context, path)
+            if not scripted and not clip:
                 notes = film.who_is_there(self.home, job.user, job.user_name) + crew.scout(job, self.home, context, path, self.runner)
-            result = jobs.run_job(job, self.home, context=context, progress=path, notes=notes, **kwargs)
+                notes += camera.for_film(self, job, crew.recordings(job, self.home) or camera.again(self.home, job), path)
+            result = clip or jobs.run_job(job, self.home, context=context, progress=path, notes=notes, **kwargs)
             done.set()
             watcher.join(timeout=5)
             key = f"{job.channel}:{job.ts or job.thread}"
             if result.reply.strip() == jobs.NOREPLY and not result.files:
                 ui.status("")
                 return result  # not for us: say nothing
+            if clip:
+                ui.finish(progress.read(path), result.reply, result.ok, time.monotonic() - started, "", False)
+                self.deliver(job, result, {})
+                return result
             if job.kind in ("analysis", "internal"):
                 ui.finish(progress.read(path), result.reply, result.ok, time.monotonic() - started, "", False)
                 if job.kind == "internal":  # a long spec is a file, and it may ask something first

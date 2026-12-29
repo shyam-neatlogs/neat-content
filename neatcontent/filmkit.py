@@ -21,13 +21,14 @@ import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from . import direction, edit, jobs, lettering, live, people
+from . import direction, edit, jobs, lettering, live, people, styles
 from .kept import Kept, key
 from .live import DONE, FAILED, NOW, Watch
 
 log = logging.getLogger("neatcontent.filmkit")
 
 API = "https://api.elevenlabs.io/v1/"
+GOOGLE = "https://generativelanguage.googleapis.com/v1beta/models/"  # pictures come from here as soon as GOOGLE_API_KEY is set
 PICTURE, TALK, MOVE, SPEECH = "gemini-3-pro-image", "creatify-aurora-2", "veo-3.1-generate-001", "eleven_v3"
 BUSY = ("pending", "processing", "queued", "running", "in_progress", "created", "generating")
 SAY = {"neatlogs": "Neet-logs"}  # how the voice has to read it; the screen keeps the real spelling
@@ -74,6 +75,49 @@ def inline(path: Path) -> dict:
             img.convert("RGB").save(small, "JPEG", quality=95, subsampling=0)
         return {"type": "inline_base64", "content_base64": base64.b64encode(small.getvalue()).decode(), "mime_type": "image/jpeg"}
     return {"type": "inline_base64", "content_base64": base64.b64encode(path.read_bytes()).decode(), "mime_type": mime}
+
+
+def draw(prompt: str, ratio: str, out: Path, refs=()) -> Path:
+    """One picture from the picture model. With our own Google key it never goes through anybody else."""
+    if not os.environ.get("GOOGLE_API_KEY"):
+        body = {"model_id": PICTURE, "prompt": prompt, "aspect_ratio": ratio, "resolution": "2K"}
+        if refs and not out.exists():
+            body["images"] = [inline(r) for r in refs]
+        return fetch("flows/image", body, out)
+    with one(out):
+        if not out.exists():
+            google(prompt, ratio, out, refs)
+    return out
+
+
+def google(prompt: str, ratio: str, out: Path, refs=()) -> None:
+    import io
+    from PIL import Image
+    parts = [{"inlineData": {"mimeType": i["mime_type"], "data": i["content_base64"]}} for i in map(inline, refs)] + [{"text": prompt}]
+    body = {"contents": [{"role": "user", "parts": parts}],
+            "generationConfig": {"responseModalities": ["IMAGE"], "imageConfig": {"aspectRatio": ratio, "imageSize": "2K"}}}
+    if tell := getattr(SENDING, "tell", None):
+        tell()
+    req = urllib.request.Request(f"{GOOGLE}{PICTURE}:generateContent", method="POST", data=json.dumps(body).encode(),
+                                 headers={"x-goog-api-key": os.environ["GOOGLE_API_KEY"], "Content-Type": "application/json"})
+    for attempt in range(4):
+        try:
+            with urllib.request.urlopen(req, timeout=300) as resp:
+                doc = json.loads(resp.read())
+            break
+        except urllib.error.HTTPError as error:
+            if error.code not in (429, 500, 502, 503, 504) or attempt == 3:
+                raise RuntimeError(f"Google picture {error.code} {error.read().decode(errors='replace')[:300]}") from None
+        time.sleep(6 * (attempt + 1))
+    first = (doc.get("candidates") or [{}])[0]
+    data = [p["inlineData"]["data"] for p in (first.get("content") or {}).get("parts") or [] if p.get("inlineData") and not p.get("thought")]
+    if not data:
+        why = first.get("finishReason") or (doc.get("promptFeedback") or {}).get("blockReason") or "no picture"
+        raise RuntimeError(f"Google picture: {why}")
+    part = out.with_name(out.name + ".part")
+    with Image.open(io.BytesIO(base64.b64decode(data[-1]))) as img:  # they may send a JPEG; our file is a PNG
+        img.convert("RGB").save(part, "PNG")
+    part.replace(out)
 
 
 LOCKS: dict[str, threading.Lock] = {}
@@ -147,9 +191,8 @@ PLAIN = ("Every surface is blank: no writing, letters, numbers, captions, logos,
          "phones and clothes are one plain unmarked colour. Any laptop or phone screen faces away from us or only glows.")
 
 
-AVATAR = ("Character design sheet in a bold inked graphic novel style, like the cover art of a blockbuster game: confident black ink lines, "
-          "painted colour, hard film light. One person, the one in the photo, drawn as this comic hero: keep what makes them recognisable (face "
-          "shape, hair, skin tone, beard or none, glasses) and never make it a photograph. Left half: a big front view of the face, relaxed, one "
+AVATAR = (f"Character design sheet, {styles.ART['painted']}. One person, the one in the photo, as the lead of that film: keep what makes them recognisable (face "
+          "shape, hair, skin tone, beard or none, glasses), an adult and never cute, and never make it a photograph. Left half: a big front view of the face, relaxed, one "
           "raised eyebrow. Right half: the same person standing, full body. Plain dark background.")
 
 
@@ -158,7 +201,7 @@ def avatar(key: str, looks: str, faces) -> Path:
     photo = faces.photo(key)
     prompt = f"{AVATAR} {looks}. {PLAIN}"
     out = faces.folder / f"{key}-{name(prompt, hashlib.sha256(photo.read_bytes()).hexdigest())}.png"
-    return fetch("flows/image", {"model_id": PICTURE, "prompt": prompt, "aspect_ratio": "16:9", "resolution": "2K", "images": [inline(photo)]}, out)
+    return draw(prompt, "16:9", out, [photo])
 
 
 def cast_prompt(plan: dict, cast: list[dict]) -> str:
@@ -193,19 +236,19 @@ def shot_prompt(plan: dict, shot: dict) -> str:
     return (f"One frame of a film, {plan['style']}. {shot['camera'] or 'Medium shot'}. {shot['see']}{face} {people} Place: {shot.get('place') or plan['world']}. "
             f"A thing somebody wears exists once: nobody holds a second one. What the shot says wins over the place: something it calls gone, empty or broken is gone, empty or broken. {len(seen)} "
             f"of the reference people are in this shot, with the same faces, hair and exactly the same clothes, also in the dark; everybody "
-            f"else has a clearly different face, age and clothes. Exactly the art style of the reference pictures, never a photograph. One single "
+            f"else has a clearly different face, age and clothes. The reference pictures show who the people are. Everybody and the whole place are drawn in one art style: {plan['style']}. Never a photograph. One single "
             f"picture that fills the frame to every edge: no panels, no speech bubbles, no split screen, no border, no empty strip along any edge. Rich saturated colour, one warm "
             f"light and one cool light, deep shadows, cinematic composition, {plan['ratio']}. {PLAIN}")
 
 
 def characters(plan: dict, folder: Path, faces) -> dict:
     """A reference picture for everybody in the film: {name: picture}. Invented people share one sheet."""
-    out = {c["name"]: twice(lambda c=c: avatar(c["person"], c["looks"], faces)) for c in plan["cast"] if c.get("person") and faces}
+    out = {c["name"]: sheet_of(faces, c["person"]) or twice(lambda c=c: avatar(c["person"], c["looks"], faces)) for c in plan["cast"] if c.get("person") and faces}
     rest = [c for c in plan["cast"] if c["name"] not in out]
     if rest:
         prompt = cast_prompt(plan, rest)
         sheet = place(folder, "art", "cast-" + name(prompt), ".png")
-        twice(lambda: fetch("flows/image", {"model_id": PICTURE, "prompt": prompt, "aspect_ratio": "16:9", "resolution": "2K"}, sheet))
+        twice(lambda: draw(prompt, "16:9", sheet))
         out |= {c["name"]: sheet for c in rest}
     return out
 
@@ -234,10 +277,7 @@ def picture(plan: dict, shot: dict, folder: Path, refs: dict, kept: Kept | None 
     prompt, take = shot_prompt(plan, shot), kept.take("picture", what)
     seen = list(dict.fromkeys(refs[c["name"]] for c in in_shot(plan, shot) if c["name"] in refs)) or list(dict.fromkeys(refs.values()))[:1]
     out = place(folder, "art", name(prompt, plan["ratio"], [r.name for r in seen], *([take] if take else [])), ".png")
-    body = {"model_id": PICTURE, "prompt": prompt, "aspect_ratio": plan["ratio"], "resolution": "2K"}
-    if seen and not out.exists():
-        body["images"] = [inline(r) for r in seen]
-    return kept.put("picture", what, whole(fetch("flows/image", body, out)))
+    return kept.put("picture", what, whole(draw(prompt, plan["ratio"], out, seen)))
 
 
 def strip(img) -> int:
@@ -487,9 +527,8 @@ def timeline(plan: dict, parts: dict) -> list[dict]:
 STEPS = ["Characters", "Pictures", "Voices", "Moving shots", "Music and sounds", "Editor: cutting the film"]
 
 
-def badge(faces, person: str, folder: Path) -> Path | None:
-    """The drawing they said yes to in Slack, the same one our films use. Never a photo for a byline."""
-    from PIL import Image, ImageOps
+def sheet_of(faces, person: str) -> Path | None:
+    """The drawing of a teammate that they said yes to."""
     member = people.known(faces.home).get(person, {})
     sheet = member.get("sheet", "")
     if member and not sheet:  # they said yes before we noted which drawing it was
@@ -497,9 +536,16 @@ def badge(faces, person: str, folder: Path) -> Path | None:
     if not sheet or not re.fullmatch(re.escape(person) + r"-[a-f0-9]{16}\.png", sheet):
         return None
     source = faces.folder / sheet
-    if not source.is_file():
+    return source if source.is_file() else None
+
+
+def badge(faces, person: str, folder: Path) -> Path | None:
+    """Their face for a byline: from the same drawing our films use, never a photo."""
+    from PIL import Image, ImageOps
+    source = sheet_of(faces, person)
+    if not source:
         return None
-    out = place(folder, "badges", name(sheet, hashlib.sha256(source.read_bytes()).hexdigest()), ".jpg")
+    out = place(folder, "badges", name(source.name, hashlib.sha256(source.read_bytes()).hexdigest()), ".jpg")
     if not out.exists():
         with Image.open(source) as img:
             face = img.crop((0, 0, img.width // 2, img.height)).convert("RGB")
@@ -513,7 +559,7 @@ def timed_words(line: str, seconds: float) -> list:
     return [(w, i * step, (i + 1) * step) for i, w in enumerate(words)]
 
 
-def make(plan: dict, folder: Path, thread: Path, voices: dict, number: int, watch: Watch, faces=None, tag: str = "") -> dict:
+def make(plan: dict, folder: Path, thread: Path, voices: dict, number: int, watch: Watch, faces=None, tag: str = "", cutter=None) -> dict:
     """The whole film, or only what is new in it. `tag` tells a second round on the same plan from the first.
 
     Returns the film, its sound, its shots with their real times, the shots that had to stay still pictures, and what is
@@ -612,6 +658,13 @@ def make(plan: dict, folder: Path, thread: Path, voices: dict, number: int, watc
             parts[n] |= {"still": stills[n], "clip": clips[n]}
         if n in lines:
             parts[n] |= {"voice": lines[n][0], "words": lines[n][1]}
+    if cutter:
+        part = lambda state, note="": watch.part("style", "Edit director: the look, the cuts and the effects", state, note)
+        part(NOW)
+        part(DONE, styles.directed(plan, cutter()))
+    for n, s in kinds.items():
+        if "face" in s.get("fx", []) and not parts[n].get("badge") and faces and (cast.get(s["who"]) or {}).get("person"):
+            parts[n]["badge"] = badge(faces, cast[s["who"]]["person"], folder)
     shots = timeline(plan, parts)
     total = sum(s["dur"] for s in shots)
     scenes, cues = edit.compose(plan, shots)

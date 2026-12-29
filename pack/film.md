@@ -53,8 +53,12 @@ you decide. For a plain wish you do not need them.
 - `see`: the same moment for the artist, two or three sentences: who, where, what they do, their face, the light, what is behind
   them, and what CHANGES. Only things a camera can see.
 - `world` is drawn behind every shot. When a shot is somewhere else, or the room has changed, describe it in full in `place`.
-- Look: bold inked graphic novel, like the cover art of a blockbuster game. Deep shadows, rich colour, one warm and one cool
-  light, a real sense of place. Never cute, round or childish, never a white room or floating cards.
+- `style`: how people and places are drawn. `painted` (sculpted 3D with brush strokes, the usual one), `ink` (graphic novel), `anime`, `clay`, `paper`, `noir`, `pop`,
+  or their own words when they describe a look. Choose what fits the film and what they asked for. One style for the whole film. Always deep shadows, rich
+  colour, one warm and one cool light, a real sense of place. Never cute, round or childish, never a white room or floating cards.
+- `feel`: how they want the film to feel, in their own words from the thread ("like a cinema trailer", "calm, for new users"). An Edit director reads it and
+  chooses the cut, the letters, the effects and the extra sounds. You only set `"edit": {"style": "..."}` when they name a look for the edit themself:
+  `launch`, `tutorial`, `funny`, `trailer`, `human`, `terminal` or `bold`.
 - Never draw our product, any app or readable text in `see`: it would be invented. A laptop faces away from us and lights the face.
 - `text` is big words over a picture, 1 to 4 words, only when the voice does not say them.
 - `sound` is one real thing we hear in that place: a phone buzzing on wood, rain on glass. Whooshes, hits and clicks of the cut are
@@ -73,6 +77,9 @@ you decide. For a plain wish you do not need them.
   recording attached in the thread, or `screens/<name>` from `screens/index.json` in the pack. Read that
   file before you plan any film about incidents or experiments: it says what each screen shows, which numbers are real, and names its places.
   Look at a picture before you use it. Never use one that shows a customer.
+- `inputs/camera-....mp4` was recorded for this film on our own test site: it is the product as it is today, so prefer it. The prompt lists its moments with
+  the second they happen and their place. Start a shot half a second before a moment with `from_second`, `look` at its place, and cut away when it is
+  over. Two or three short shots of one recording beat one long one. Its cursor is already there: leave `cursor` out. Its numbers are test data.
 - `look`: where the camera goes, up to three places in order. Each is `[left, top, width, height]` as parts of the picture from 0 to
   1, or a name from the index. Measure them on the picture: a button, one row, one number. The camera pushes in until that place
   fills the screen and the rest goes dim. A place wider than 0.4 of the picture cannot be read: pick the few words that matter.
@@ -87,7 +94,7 @@ you decide. For a plain wish you do not need them.
     {
      "title": "The 3 AM bug",
      "idea": "An agent keeps refunding the same customer at night. Two engineers find out why before sunrise",
-     "ratio": "16:9",
+     "ratio": "16:9", "style": "painted", "feel": "tense, then funny",
      "world": "Dark startup office at three in the morning, rain on a big window, red and teal city lights, one amber desk lamp",
      "music": "Dark trap beat with a plucked tanpura, tense, 140 bpm. Big drop after the silence, then triumphant",
      "cast": [{"name": "Shyam", "person": "shyam"}, {"name": "Abhinav", "person": "abhinav"}],
@@ -181,7 +188,9 @@ they asked for, and leave everything else alone, also what you would do better t
      `cut`. If the description caused the mistake, change `see` instead.
    - `zoom` on a shot: 0 no zoom at all, 1 as it is, up to 1.5. "Too much zoom": 0.4. Closer or wider on a real screen is `look` first, then `zoom`.
    - `film` holds what is true for the whole film: `music`, `captions` (`{"show": false}` or `{"size": 0.7}`, 1 is normal), `levels` (`{"music": -4}`, in
-     decibels, for `voice`, `music` and `sounds`), `redo: ["music"]`, `title`, `audio`, and the brief of a film led by screens.
+     decibels, for `voice`, `music` and `sounds`), `edit` (`{"style": "trailer"}`: other letters, colours, captions and finish, and nothing is drawn again), `redo: ["music"]`, `title`, `audio`, and the brief of a film led by screens.
+   - An effect somebody does not like is in the shot's `fx`, an extra sound in its `sfx`, how we arrive in `enter`: set the list without it. The names are in
+     `edit.md` and in the last film.json. "Less effects": empty the `fx` of the shots that do not need it.
    - Words they give you go in exactly as they wrote them. A changed `line` on a `talk` shot makes its voice and its clip again.
    - A drawn shot costs two or three minutes, everything else almost nothing. Prefer the change that draws nothing when both do what they asked.
 3. Your message is one short line that says what you change and where, in their words: "Moving the zoom in scene 3 to the cause line." A small clear fix

@@ -43,7 +43,10 @@ SLACK_KEYS = {"SLACK_BOT_TOKEN": "xoxb-", "SLACK_APP_TOKEN": "xapp-", "NEATCONTE
 # Only the bot's own code sees these; a run never inherits them (jobs.KEEP_NAME). Films need the first, reading
 # profile pages the second. The bot works without either.
 FEATURE_KEYS = {"NEATCONTENT_" + name for name in ("ENGINE", "BRIEFS", "SUGGESTIONS", "ROUTER", "WATCH")}
-MEDIA_KEYS = {"ELEVENLABS_API_KEY": "", "FIRECRAWL_API_KEY": "fc-"}
+MEDIA_KEYS = {"ELEVENLABS_API_KEY": "", "FIRECRAWL_API_KEY": "fc-", "GOOGLE_API_KEY": "",  # Google: pictures, straight from them
+              # The camera machine: a private link that ends by itself (`camera` makes a new one), and a secret of ours on top.
+              "NEATCONTENT_CAMERA_URL": "https://", "NEATCONTENT_CAMERA_SECRET": ""}
+CAMERA, CAMERA_PORT = "3f7hw5bzwx", 8790
 DATA = Path(os.environ.get("NEATCONTENT_HOME", str(Path.home() / "neat-content/data")))  # on this Mac
 REMOTE = "/home/node/neatcontent"  # the bot's data on the machine's disk
 # Everything the machine may reach: Slack (Socket Mode, files), Claude, and the two services that make films and read
@@ -52,7 +55,8 @@ REMOTE = "/home/node/neatcontent"  # the bot's data on the machine's disk
 HOSTS = sorted([
     "slack.com", "*.slack.com", "*.slack-edge.com", "*.slack-files.com",
     "anthropic.com", "*.anthropic.com", "claude.ai", "*.claude.ai", "claude.com", "*.claude.com",
-    "api.elevenlabs.io", "storage.googleapis.com", "api.firecrawl.dev",
+    "api.elevenlabs.io", "storage.googleapis.com", "generativelanguage.googleapis.com", "api.firecrawl.dev",
+    f"{CAMERA}-{CAMERA_PORT}.agent37.app",
 ])
 CONFIG = {
     "name": "neat-content", "type": "default", "region": "us",
@@ -329,6 +333,26 @@ def idle(identifier, info):
         require("idle" in busy.get("stdout", ""), "A request is being worked on right now; try again when it has finished.")
 
 
+def camera():
+    """Give the bot a new private link to the camera machine. The link is a password that ends by itself: it goes
+    into the settings file and is never printed. `slack` puts it on the bot's machine."""
+    values = read_secrets()
+    made = request("POST", f"{API}/instances/{CAMERA}/signed-url", {"port": CAMERA_PORT, "ttl_seconds": 604800})
+    link = made.get("url") or ""
+    require(urlsplit(link).scheme == "https" and urlsplit(link).hostname in HOSTS, "No usable link came back (not shown).")
+    secret = values.get("NEATCONTENT_CAMERA_SECRET") or execute(CAMERA, "cat ~/camera/secret")["stdout"].strip()
+    require(len(secret) >= 32 and value_ok(secret, ""), "The camera machine has no secret yet (~/camera/secret).")
+    new = {"NEATCONTENT_CAMERA_URL": link, "NEATCONTENT_CAMERA_SECRET": secret}
+    kept = [line for line in SECRETS.read_text().splitlines() if line.partition("=")[0].strip() not in new]
+    part = SECRETS.with_suffix(".part")
+    with os.fdopen(os.open(part, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as fh:
+        fh.write("\n".join([*kept, *(f"{k}={v}" for k, v in new.items())]) + "\n")
+    part.replace(SECRETS)
+    ends = made.get("expires_at")
+    when = time.strftime("%d %B, %H:%M", time.localtime(ends)) if isinstance(ends, (int, float)) else ends or "about seven days from now"
+    print(f"Saved a link that works until {when}. Run `slack` to give it to the bot.")
+
+
 def slack(identifier):
     info = instance(identifier)
     idle(identifier, info)
@@ -447,7 +471,7 @@ def lifecycle(identifier, op):
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("action", choices=["status", "build", "create", "login", "setup", "voice", "check",
-                                           "slack", "logs", "update", "stop", "start"])
+                                           "slack", "camera", "logs", "update", "stop", "start"])
     parser.add_argument("arg", nargs="?", help="machine ID, or the context sha256 for build")
     parser.add_argument("extra", nargs="?", help="image revision for update, Slack member ID for voice")
     parser.add_argument("--yes", metavar="WORD", help="the word a step asks for, when there is no terminal")
@@ -469,6 +493,8 @@ def main():
         voice(args.arg, args.extra)
     elif args.action == "check":
         check(args.arg)
+    elif args.action == "camera":
+        camera()
     elif args.action == "slack":
         slack(args.arg)
     elif args.action == "update":

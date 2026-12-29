@@ -116,7 +116,7 @@ class NetworkTest(unittest.TestCase):
     def test_the_machine_reaches_only_the_services_it_uses(self):
         for host in agent37.HOSTS:
             self.assertRegex(host, r"^(\*\.)?(slack\.com|slack-edge\.com|slack-files\.com|anthropic\.com|claude\.ai|claude\.com|"
-                                   r"api\.elevenlabs\.io|storage\.googleapis\.com|api\.firecrawl\.dev)$")
+                                   r"generativelanguage\.googleapis\.com|[a-z0-9]{10}-8790\.agent37\.app|api\.elevenlabs\.io|storage\.googleapis\.com|api\.firecrawl\.dev)$")
         self.assertEqual(agent37.CONFIG["network"], {"allow": agent37.HOSTS})
         self.assertFalse(agent37.CONFIG["auto_sleep"])  # Socket Mode needs the listener awake
 

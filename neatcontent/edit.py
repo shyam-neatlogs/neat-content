@@ -22,7 +22,7 @@ import wave
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from . import direction
+from . import direction, styles
 from .kept import key as name_of
 
 log = logging.getLogger("neatcontent.edit")
@@ -31,8 +31,8 @@ FPS = 24
 HERE = Path(__file__).resolve().parent
 FONT, WORDMARK = HERE / "fonts" / "InstrumentSans.ttf", HERE / "brand" / "wordmark.png"
 TOOLS = Path(os.environ.get("NEATCONTENT_EDITOR", "/opt/editor/node_modules"))  # HyperFrames and GSAP, baked into the image
-ENTER = ("cut", "whip", "push", "flash", "dip")
-TONES = {"dark": ("#0e1116", "#f4f5f7"), "accent": ("#ffb02e", "#15130d"), "light": ("#f3f1ec", "#15171b"), "alarm": ("#e5322d", "#ffffff")}
+ENTER = ("cut", "whip", "push", "flash", "dip", *styles.ARRIVE)
+TONES = styles.PLAIN
 GOOD, BAD = "#2fbf71", "#e5532d"
 QUIET = 2 / FPS  # captions leave two frames before a cut, so no words sit on the next picture
 
@@ -42,7 +42,7 @@ KIT = {"whoosh": ("Fast airy camera whoosh passing left to right, short and clea
        "click": ("One crisp computer mouse click, close and dry", 0.6),
        "riser": ("Short tense riser that builds and stops dead, no impact at the end", 2.0),
        "tick": ("One small soft interface tick, dry, high and short", 0.5),
-       "win": ("Bright satisfying success chime, two warm notes, modern and short", 1.5)}
+       "win": ("Bright satisfying success chime, two warm notes, modern and short", 1.5)} | styles.SFX
 
 
 def ready() -> bool:
@@ -54,10 +54,10 @@ def snap(t: float) -> float:
 
 
 # ---- type ---------------------------------------------------------------------------------------
-def fit(text: str, width: float, most: float, least: float, lines: int = 1) -> tuple[list[str], int]:
+def fit(text: str, width: float, most: float, least: float, lines: int = 1, face: Path = FONT) -> tuple[list[str], int]:
     """Break big words into at most `lines` lines and give the largest size at which they fit the width."""
     from PIL import ImageFont
-    font = ImageFont.truetype(str(FONT), 100)
+    font = ImageFont.truetype(str(face), 100)
     try:
         font.set_variation_by_axes([100, 700])
     except (OSError, ValueError, TypeError):
@@ -75,7 +75,7 @@ def fit(text: str, width: float, most: float, least: float, lines: int = 1) -> t
                     tried.append(row)
                     row = w
             tried.append(row)
-            if "" not in tried and len(tried) <= n:
+            if "" not in tried and len(tried) <= n and all(font.getlength(x) <= limit for x in tried):  # one long word may not stick out
                 rows = (tried, limit)
                 break
         if rows:
@@ -108,14 +108,15 @@ def esc(text: str) -> str:
     return html.escape(text.replace("Neet-logs", "neatlogs").replace("neet-logs", "neatlogs"), quote=True)
 
 
-def spans(rows: list[str], ident: str) -> str:
+def spans(rows: list[str], ident: str, motion: str = "slam") -> str:
     n, out = 0, []
     for row in rows:
         line = []
         for w in row.split():
-            line.append(f'<span class="w {ident}" id="{ident}-{n}">{esc(w)}</span>')
+            inner = "".join(f'<i class="l" style="font-style:normal">{esc(c)}</i>' for c in w) if motion == "type" else esc(w)
+            line.append(f'<span class="w {ident}" id="{ident}-{n}">{inner}</span>')
             n += 1
-        out.append(f"<div>{' '.join(line)}</div>")
+        out.append(f'<div class="row"><i class="ink {ident}-ink"></i>{" ".join(line)}</div>' if motion == "mark" else f"<div>{' '.join(line)}</div>")
     return "".join(out)
 
 
@@ -152,7 +153,7 @@ video.full,img.full{object-fit:cover}
 .spot{position:absolute;border-radius:10px;opacity:0;box-shadow:0 0 0 3px #ffb02e,0 0 0 4000px rgba(8,12,26,.74)}
 .cursor{position:absolute;left:0;top:0;transform-origin:4px 4px;filter:drop-shadow(0 6px 10px rgba(0,0,0,.35));white-space:nowrap}
 .cursor b{position:absolute;left:40px;top:46px;font-size:27px;font-weight:650;padding:5px 14px 6px;border-radius:8px;color:#15130d;letter-spacing:-.01em}
-.big{position:absolute;font-weight:700;line-height:.98;letter-spacing:-.045em}.w{display:inline-block;will-change:transform}
+.big{position:absolute;font-weight:700;line-height:.98;letter-spacing:-.045em}.w{display:inline-block;white-space:nowrap;will-change:transform}
 .over{text-shadow:0 4px 34px rgba(0,0,0,.55),0 1px 3px rgba(0,0,0,.5)}
 .cap{position:absolute;left:0;right:0;text-align:center;font-weight:650;line-height:1.12;letter-spacing:-.022em}
 .cap span{display:inline-block;padding:.12em .42em .16em;border-radius:.28em}
@@ -169,11 +170,15 @@ video.full,img.full{object-fit:cover}
 
 # Every move is written once here and set by numbers from the shots, so any frame can be drawn on its own.
 SCRIPT = """
-const S=__DATA__, tl=gsap.timeline({paused:true}), F=1/24;
+const S=__DATA__, tl=gsap.timeline({paused:true}), F=1/24, LOGO=getComputedStyle(document.documentElement).getPropertyValue('--logo').trim()||'brightness(0) invert(1)';
+__EFFECTS__
 const words=(id,t,gap,from)=>document.querySelectorAll('.'+id).forEach((w,i)=>tl.fromTo(w,Object.assign({opacity:0},from),{opacity:1,scale:1,y:0,filter:'blur(0px)',duration:.2,ease:'expo.out'},t+i*gap));
 S.forEach((s,i)=>{
   const m='#m'+i, end=s.at+s.dur;
   if(s.hide){ if(s.at>0) tl.set(m,{visibility:'hidden'},0); tl.set(m,{visibility:'visible'},s.at); tl.set(m,{visibility:'hidden'},end); }
+  if(E[s.enter]) E[s.enter].in(m,s.at);
+  if(E[s.leaves]) E[s.leaves].out(m,end);
+  fx(s,i,m);
   if(s.enter==='whip') tl.fromTo(m,{xPercent:11,scale:1.26,filter:'blur(22px)'},{xPercent:0,scale:1,filter:'blur(0px)',duration:.34,ease:'power4.out'},s.at);
   if(s.enter==='push'&&!s.page) tl.fromTo(m,{scale:1.22,filter:'blur(12px)'},{scale:1,filter:'blur(0px)',duration:.4,ease:'power4.out'},s.at);
   if(s.leaves==='whip') tl.fromTo(m,{xPercent:0,scale:1,filter:'blur(0px)'},{xPercent:-11,scale:1.26,filter:'blur(20px)',duration:.15,ease:'power3.in',immediateRender:false},end-.15);
@@ -206,17 +211,20 @@ S.forEach((s,i)=>{
       if(c.click){ tl.to('#c'+i,{scale:c.size*.8,duration:.07,ease:'power2.out'},c.click); tl.to('#c'+i,{scale:c.size,duration:.22,ease:'back.out(2)'},c.click+.07);
       tl.to(p,{scale:c.z*.988,duration:.07,ease:'power2.out'},c.click); tl.to(p,{scale:c.z,duration:.3,ease:'power3.out'},c.click+.07); } }
   }
-  if(s.card&&!s.first) words('k'+i,s.at+.02,.075,{scale:1.28,filter:'blur(12px)'});
-  if(s.big&&!s.first) words('b'+i,s.at+.12,.07,{scale:1.35,filter:'blur(10px)'});
+  if(s.card&&!s.first&&M[s.motion]) M[s.motion]('k'+i,s.at+.04);
+  if(s.big&&!s.first&&M[s.motion]) M[s.motion]('b'+i,s.at+.14);
+  if(s.card&&!s.first&&!M[s.motion]) words('k'+i,s.at+.02,.075,{scale:1.28,filter:'blur(12px)'});
+  if(s.big&&!s.first&&!M[s.motion]) words('b'+i,s.at+.12,.07,{scale:1.35,filter:'blur(10px)'});
   if(s.name) { tl.fromTo('#n'+i+' div',{yPercent:104},{yPercent:0,duration:.42,ease:'expo.out'},s.at+.25); tl.to('#n'+i+' div',{yPercent:104,duration:.22,ease:'power3.in',immediateRender:false},s.at+s.name-.22); }
   if(s.score){ s.score.forEach((r,k)=>{ tl.fromTo('#r'+i+'-'+k,{opacity:0,y:40},{opacity:1,y:0,duration:.3,ease:'expo.out'},r.t-.12);
       const e=document.querySelector('#v'+i+'-'+k); if(!e) return;
       for(let q=0;q<r.of;q++){ tl.fromTo('#x'+i+'-'+k+'-'+q,{scaleY:0},{scaleY:1,duration:.16,ease:'expo.out',transformOrigin:'50% 100%'},r.t+q*r.gap); }
       const o={v:0}; tl.to(o,{v:r.got,duration:Math.max(r.got*r.gap,.05),ease:'none',onUpdate:()=>{e.textContent=Math.round(o.v)+' of '+r.of}},r.t); }); }
-  if(s.last){ tl.fromTo('#e'+i+' img',{opacity:0,filter:'brightness(0) invert(1) blur(14px)'},{opacity:1,filter:'brightness(0) invert(1) blur(0px)',duration:.45,ease:'power3.out'},s.at+.05);
+  if(s.last){ tl.fromTo('#e'+i+' img',{opacity:0,filter:LOGO+' blur(14px)'},{opacity:1,filter:LOGO+' blur(0px)',duration:.45,ease:'power3.out'},s.at+.05);
     tl.fromTo('#e'+i+' h2',{opacity:0,y:26},{opacity:1,y:0,duration:.45,ease:'expo.out'},s.at+.45); tl.fromTo('#e'+i+' p',{opacity:0},{opacity:1,duration:.3},s.at+.8); }
 });
 document.querySelectorAll('.cap').forEach(c=>{const t=+c.dataset.start; tl.fromTo(c.firstElementChild,{scale:.94,opacity:.2},{scale:1,opacity:1,duration:.1,ease:'power2.out'},t);});
+__WORDS__
 tl.set('#root',{'--end':1},__TOTAL__);
 window.__timelines=window.__timelines||{}; window.__timelines.main=tl;
 """
@@ -404,7 +412,8 @@ def compose(plan: dict, shots: list[dict], take=lambda of: 0) -> tuple[list[dict
     w, h = (1080, 1920) if plan["ratio"] == "9:16" else (1920, 1080)
     out, cues, met = [], [], set()
     roles = {c["name"]: c for c in plan["cast"]}
-    editorial = direction.editorial(plan)
+    editorial, style = direction.editorial(plan), styles.of(plan)
+    own = [] if (style["name"], style["captions"]) == (styles.FIRST, "plain") else [style["name"], style["captions"]]  # a film without a style keeps the scenes it has
     first = plan["cast"][0]["name"] if plan["cast"] else ""
     captions = plan.get("captions") or {}
     for i, s in enumerate(shots):
@@ -436,13 +445,14 @@ def compose(plan: dict, shots: list[dict], take=lambda of: 0) -> tuple[list[dict
         for s in part:
             source = s.get("clip") or s.get("still")
             one = {k: s.get(k) for k in LOOKS} | ({"snug": True} if s.get("snug") else {}) | {"title": s["title"], "source": [Path(source).name, Path(source).stat().st_size if Path(source).is_file() else 0] if source else []}
+            one |= {k: s[k] for k in ("fx", "motion") if s.get(k)} | ({"face": Path(s["badge"]).name} if "face" in s.get("fx", []) and s.get("badge") else {})
             if editorial:
                 one.update(milestones=s.get("milestones"), hold=s.get("hold"), came=s.get("came"), presentation=plan["presentation"], label=s.get("label"), headline=s.get("headline"),
                            badge=Path(s["badge"]).name if s.get("badge") else "", portrait=s.get("portrait"))
             spec.append(one | {"take": take(name_of(one))})
-        out.append({"key": name_of(*(["editorial-v2"] if editorial else []), spec, plan["ratio"], captions, run[0] == 0, run[-1] == len(shots) - 1, [s["cursor"] == first for s in part if s.get("cursor")]),
+        out.append({"key": name_of(*(["editorial-v2"] if editorial else []), *own, spec, plan["ratio"], captions, run[0] == 0, run[-1] == len(shots) - 1, [s["cursor"] == first for s in part if s.get("cursor")]),
                     "shots": [s["n"] for s in part], "specs": [name_of({k: v for k, v in one.items() if k != "take"}) for one in spec],
-                    "at": base, "dur": snap(sum(s["dur"] for s in part)), "body": body, "data": data, "media": media, "w": w, "h": h, "title": plan["title"]})
+                    "at": base, "dur": snap(sum(s["dur"] for s in part)), "body": body, "data": data, "media": media, "w": w, "h": h, "title": plan["title"], "style": style})
         cues += [(name, base + at) for name, at in heard]
     return out, [] if editorial and not plan.get("music") else sorted(cues, key=lambda c: c[1])
 
@@ -452,6 +462,13 @@ def scene(plan: dict, shots: list[dict], base: float, w: int, h: int, opens: boo
     k, tall = min(w, h) / 1080, h > w
     captions = plan.get("captions") or {}
     body, data, cues, files = [], [], [], {}
+    style = styles.of(plan)
+    tint = style["accent"][0]
+
+    def hear(name: str, when: float) -> None:
+        """A sound of the cut, in the hand of this style."""
+        if name := style["swap"].get(name, name):
+            cues.append((name, when))
 
     def media(path: Path, i: int) -> str:
         name = f"assets/{i}{Path(path).suffix.lower()}"
@@ -464,23 +481,41 @@ def scene(plan: dict, shots: list[dict], base: float, w: int, h: int, opens: boo
         span = f'data-start="{at}" data-duration="{dur}"'
         d = {"at": at, "dur": dur, "enter": s["enter"], "leaves": s["leaves"], "first": start, "zoom": s.get("zoom", 1)}
         clip = lambda inner: f'<div class="clip full" id="s{i}" {span} data-track-index="0"><div class="stage" id="m{i}">{inner}</div></div>'
+        fx, motion = s.get("fx") or [], s.get("motion") or style["motion"]
+        d |= ({"fx": fx} if fx else {}) | ({"motion": motion} if motion != "slam" else {})
         if d["enter"] in ("whip", "push"):
-            cues.append(("whoosh", at))
+            hear("whoosh", at)
         if d["enter"] == "flash":
-            cues.append(("hit", at))
+            hear("hit", at)
+        if sound_ := styles.ARRIVE.get(d["enter"], ("", ""))[1]:
+            hear(sound_, at)
+        for f in fx:
+            if styles.FX[f][2] and f not in ("circle", "arrow", "glitch"):
+                hear(styles.FX[f][2], at + (0.3 if f in ("sweep", "face") else 0.04))
+        if "glitch" in fx:
+            cues += [("glitch", at + dur * 0.3), ("glitch", at + dur * 0.72)]
+        cues += [(x["name"], at + x["at"] * dur) for x in s.get("sfx") or []]
+        over = "".join((f'<div class="sweep" id="sw{i}"></div>' if "sweep" in fx else "", f'<div class="speed" id="sp-{i}"></div>' if "lines" in fx else "",
+                        styles.confetti(i, dur, w, h, tint) if "confetti" in fx else ""))
         if s.get("music") == "off" and i and shots[i - 1].get("music") != "off":
-            cues.append(("riser", at))
+            hear("riser", at)
         if kind == "screen":
             d["page"] = p = panel(s, w, h, at) if direction.editorial(plan) else page_of({**s, "dur": dur}, w, h, at, s.get("before"))
             src = media(s["still"] if not s.get("clip") else s["clip"], i)
             film = src.endswith((".mp4", ".mov", ".webm"))
             inner = (f'<video id="v{i}" muted playsinline src="{src}" {span} data-media-start="{s.get("from_second", 0)}" data-playback-rate="{s.get("speed", 1)}" data-track-index="0"></video>'
                      if film else f'<img src="{src}">')
-            marks = f'<div class="spot" id="sp{i}"></div>' if p["looks"] else ""  # one light that travels with the camera
+            drawn = next((f for f in fx if f in ("circle", "arrow")), "") if p["looks"] else ""
+            marks = f'<div class="spot{" soft" if drawn else ""}" id="sp{i}"></div>' if p["looks"] else ""  # one light that travels with the camera
+            if drawn:
+                last = p["looks"][-1]
+                d["drawn"] = snap(last["t"] + last["move"] * 0.8)
+                marks += styles.drawing(drawn, i, last["box"], last["z"], tint, (p["w"], p["h"]))
+                hear(styles.FX[drawn][2], d["drawn"])
             hand = ""
             if p["cursor"]:
-                tint = "#ffb02e" if s["cursor"] == first else "#7ed0ff"
-                hand = f'<div class="cursor" id="c{i}">{CURSOR}<b style="background:{tint}">{esc(s["cursor"])}</b></div>'
+                hue = tint if s["cursor"] == first else "#7ed0ff"
+                hand = f'<div class="cursor" id="c{i}">{CURSOR}<b style="background:{hue}">{esc(s["cursor"])}</b></div>'
                 if p["cursor"]["click"]:
                     cues.append(("click", p["cursor"]["click"]))
             layer = f'<div class="page" id="p{i}" style="width:{p["w"]}px;height:{p["h"]}px;border-radius:16px">{inner}{marks}{hand}</div>'
@@ -493,10 +528,14 @@ def scene(plan: dict, shots: list[dict], base: float, w: int, h: int, opens: boo
                 whole = layout(plan, s, p, layer, w, files, i)
             else:
                 whole = f'<div class="desk">{layer}</div>'
+            if "face" in fx and s.get("badge"):
+                files[f"assets/face{i}.jpg"] = s["badge"]
+                whole += f'<div class="pip" id="pip{i}" style="width:{int(250 * k)}px;height:{int(250 * k)}px;left:4%;bottom:{27 if tall else 5}%"><img src="assets/face{i}.jpg"></div>'
+            whole += over
             d["hide"] = film  # a recording times itself inside an untimed desk, which the timeline shows and hides
             body.append(f'<div class="stage" id="m{i}">{whole}</div>' if film else clip(whole))
         elif kind == "card" and s.get("score"):
-            back, ink = TONES["dark"]
+            back, ink = style["tones"]["dark"]
             rows, d["score"] = [], []
             size = 150 * k if not tall else 170 * k
             for q, (label, value) in enumerate((("before", s["score"]["before"]), ("after", s["score"]["after"]))):
@@ -509,35 +548,42 @@ def scene(plan: dict, shots: list[dict], base: float, w: int, h: int, opens: boo
                             f'<div class="n" id="v{i}-{q}" style="font-size:{int(size)}px;color:{ink if not q else GOOD}">{got} of {of}</div>'
                             f'<div class="boxes" style="height:{int(54 * k)}px;margin-top:{int(20 * k)}px">{boxes}</div></div>')
                 cues += [("tick", begin + b * gap) for b in range(of)] + ([("win", begin + of * gap)] if q else [])
-            body.append(clip(f'<div class="full" style="background:{back}"></div><div class="score">{"".join(rows)}</div>'))
+            body.append(clip(f'<div class="full" style="background:{back}"></div><div class="score">{"".join(rows)}</div>{over}'))
         elif kind == "card":
-            back, ink = TONES[s.get("tone", "dark")]
-            rows, size = fit(s["text"], w * 0.86, 440 * k, 90 * k, 3 if tall else 2)
+            back, ink = style["tones"][s.get("tone", "dark")]
+            if motion == "mark":
+                ink = style["accent"][1] if s.get("tone", "dark") != "accent" else ink
+            said_ = s["text"].upper() if style["upper"] else s["text"]
+            rows, size = fit(said_, w * (0.86 if motion != "mark" else 0.8), 440 * k, 90 * k, 3 if tall else 2, style["font"])
             d["card"] = True
-            body.append(clip(f'<div class="full" style="background:{back}"></div><div class="big" style="left:7%;right:7%;top:50%;font-size:{size}px;color:{ink};'
-                             f'margin-top:{-int(size * 0.5 * len(rows))}px">{spans(rows, f"k{i}")}</div>'))
-            cues.append(("hit", at + 0.04))
+            body.append(clip(f'<div class="full" style="background:{back}"></div><div class="big{" marked" if motion == "mark" else ""}" style="left:7%;right:7%;top:50%;font-size:{size}px;color:{ink};'
+                             f'margin-top:{-int(size * 0.5 * len(rows))}px">{spans(rows, f"k{i}", motion)}</div>{over}'))
+            hear(styles.MOTION[motion][1], at + 0.04)
         elif kind == "end":
             d["last"] = True
             body.append(clip(f'<div class="end" id="e{i}"><img src="assets/wordmark.png" style="width:{int(w * (0.42 if not tall else 0.74))}px;margin-bottom:{int(54 * k)}px">'
-                             f'<h2 style="font-size:{int(66 * k)}px;max-width:84%;margin-bottom:{int(34 * k)}px">{esc(s["text"])}</h2><p style="font-size:{int(40 * k)}px">neatlogs.com</p></div>'))
+                             f'<h2 style="font-size:{int(66 * k)}px;max-width:84%;margin-bottom:{int(34 * k)}px">{esc(s["text"])}</h2><p style="font-size:{int(40 * k)}px">neatlogs.com</p></div>{over}'))
         else:
             film = bool(s.get("clip"))
             src = media(s["clip"] if film else s["still"], i)
+            grey = ";filter:grayscale(1) contrast(1.18)" if "mono" in fx else ""
+            if "punch" in fx and film and not s.get("cut"):
+                d["punch"] = snap(dur * 0.5)
             if film:
-                body.append(f'<div class="stage" id="m{i}"><div class="full" id="in{i}" style="transform-origin:{"64%" if s.get("side") else "36%"} 34%"><video class="full" id="v{i}" muted playsinline src="{src}" {span} '
-                            f'data-track-index="0"></video></div></div>')
+                body.append(f'<div class="stage" id="m{i}"><div class="full" id="in{i}" style="transform-origin:{"64%" if s.get("side") else "36%"} 34%{grey}"><video class="full" id="v{i}" muted playsinline src="{src}" {span} '
+                            f'data-track-index="0"></video></div>{over}</div>')
                 if s.get("cut"):
                     d["punch"] = snap(s["cut"])
             else:
                 d["still"] = True
-                body.append(clip(f'<div class="full" id="in{i}"><img class="full" src="{src}"></div>'))
+                body.append(clip(f'<div class="full" id="in{i}" style="{grey[1:]}"><img class="full" src="{src}"></div>{over}'))
         if s["text"] and kind not in ("card", "end"):
-            rows, size = fit(s["text"], w * 0.8, 190 * k, 70 * k, 2)
+            rows, size = fit(s["text"].upper() if style["upper"] else s["text"], w * 0.8, 190 * k, 70 * k, 2, style["font"])
             d["big"] = True
-            body.append(f'<div class="clip full" id="t{i}" {span} data-track-index="2" style="z-index:3"><div class="big over" style="left:5%;top:{6 if not tall else 14}%;font-size:{size}px">'
-                        f'{spans(rows, f"b{i}")}</div></div>')
-            cues.append(("hit", at + 0.14))
+            ink_ = f";color:{style['accent'][1]};text-shadow:none" if motion == "mark" else ""
+            body.append(f'<div class="clip full" id="t{i}" {span} data-track-index="2" style="z-index:3"><div class="big over{" marked" if motion == "mark" else ""}" style="left:5%;top:{(6 if "bars" not in style["finish"] else 13) if not tall else 14}%;font-size:{size}px{ink_}">'
+                        f'{spans(rows, f"b{i}", motion)}</div></div>')
+            hear(styles.MOTION[motion][1], at + 0.14)
         if s.get("title"):
             d["name"] = min(dur, 2.4)
             low = 23 if not tall else 40
@@ -545,8 +591,9 @@ def scene(plan: dict, shots: list[dict], base: float, w: int, h: int, opens: boo
                         f'<strong style="font-size:{int(62 * k)}px">{esc(s["who"])}</strong><em style="font-size:{int(32 * k)}px">{esc(s["title"])}</em></div></div>')
         data.append(d)
         words = s.get("words") or []
-        calm = direction.editorial(plan)  # a film led by screens is read: longer phrases, always on a pill, under the proof
-        said = groups(words, (5 if tall else 7) if calm else (3 if tall else 6)) if captions.get("show", True) else []
+        way = style["captions"]
+        calm = direction.editorial(plan) and way in ("plain", "pill")  # a film led by screens is read: longer phrases, always on a pill, under the proof
+        said = groups(words, (5 if tall else 7) if calm else ((3 if tall else 4) if way in ("sticker", "word") else 5 if tall else 8) if way in styles.CAPTION_FACE else (3 if tall else 6)) if captions.get("show", True) else []
         if kind in ("card", "end") and s["line"].casefold() == s["text"].casefold():
             said = []
         if calm and said and len(words) <= 7 and len(s["line"]) <= 42 and dur <= 4.5:
@@ -561,10 +608,17 @@ def scene(plan: dict, shots: list[dict], base: float, w: int, h: int, opens: boo
             if calm:
                 rows, size = fit(text, w * .84, (68 if tall else 72) * k * captions.get("size", 1), 28 * k, 2)
                 look, shown, low = "pill calm", "<br>".join(esc(row) for row in rows), 248 if tall else 42
+            elif way in styles.CAPTION_FACE:
+                face, big = style["font"] if way in ("word", "sticker") else styles.FONTS / styles.CAPTION_FACE[way], styles.CAPTION_SIZE[way][0 if tall else 1]
+                most = big * k * captions.get("size", 1)
+                size = min(int(most), fit(text, w * 0.84, most, 30 * k, 1, face)[1])
+                look, low = way + (" pill" if way in ("word", "serif") and kind == "screen" else ""), 520 if tall else 124 if "bars" in style["finish"] else 66
+                ends = [at + s["lead"] + x[1] for x in g[1:]] + [""]
+                shown = " ".join(f'<b class="cw" data-on="{round(max(at + s["lead"] + x[1], begin), 3)}" data-off="{off if off == "" else round(off, 3)}">{esc(x[0])}</b>' for x, off in zip(g, ends)) if way in ("word", "sticker") else esc(text)
             else:
                 most = (68 if tall else 56) * k * captions.get("size", 1)
                 size = min(int(most), fit(text, w * 0.86, most, 30 * k)[1])
-                look, shown, low = "pill" if kind == "screen" else "soft", esc(text), 520 if tall else 66
+                look, shown, low = "pill" if kind == "screen" or way == "pill" else "soft", esc(text), 520 if tall else 66
             body.append(f'<div class="clip cap {look}" id="q{i}-{q}" data-start="{begin:.3f}" data-duration="{stop - begin:.3f}" data-track-index="1" '
                         f'style="bottom:{int(low * k)}px;font-size:{size}px;z-index:5"><span>{shown}</span></div>')
     return body, data, files, cues
@@ -577,16 +631,24 @@ def page(part: dict, folder: Path) -> Path:
     (folder / "assets").mkdir(parents=True)
     shutil.copy(FONT, folder / "assets" / "sans.ttf")
     shutil.copy(WORDMARK, folder / "assets" / "wordmark.png")
+    style, w, h = part.get("style") or styles.of({}), part["w"], part["h"]
+    shutil.copy(style["font"], folder / "assets" / f"show{style['font'].suffix}")
+    for name, face in (("serif.ttf", styles.CAPTION_FACE["serif"]), ("mono.ttf", styles.CAPTION_FACE["mono"])):
+        shutil.copy(styles.FONTS / face, folder / "assets" / name)
+    if "grain" in style["finish"]:
+        styles.grain(folder / "assets" / "grain.png")
+    used = {d.get(k) for d in part["data"] for k in ("enter", "leaves")} | {f for d in part["data"] for f in d.get("fx", [])}
+    extra = (styles.finish(style, h > w) + (styles.FILTERS if "glitch" in used else "") + ('<div id="burn"></div>' if "burn" in used else "") + ('<div id="wipe"></div>' if "wipe" in used else "") +
+             ('<div id="blinds">' + "<i></i>" * 9 + "</div>" if "shutter" in used else ""))
     if (TOOLS / "gsap").is_dir():
         shutil.copy(TOOLS / "gsap" / "dist" / "gsap.min.js", folder / "assets" / "gsap.js")
     for name, path in part["media"].items():
         shutil.copy(path, folder / name)
-    w, h = part["w"], part["h"]
-    code = SCRIPT.replace("__DATA__", json.dumps(part["data"]).replace("</", "<\\/")).replace("__TOTAL__", str(part["dur"]))
+    code = SCRIPT.replace("__EFFECTS__", styles.SCRIPT).replace("__WORDS__", styles.WORDS).replace("__TOTAL__", str(part["dur"])).replace("__DATA__", json.dumps(part["data"]).replace("</", "<\\/"))
     (folder / "index.html").write_text(
-        f'<!doctype html><html><head><meta charset="utf-8"><title>{esc(part["title"])}</title><script src="assets/gsap.js"></script><style>{STYLE}</style></head><body>'
+        f'<!doctype html><html><head><meta charset="utf-8"><title>{esc(part["title"])}</title><script src="assets/gsap.js"></script><style>{STYLE}{styles.css(style, h > w)}</style></head><body>'
         f'<div id="root" data-composition-id="main" data-start="0" data-duration="{part["dur"]}" data-width="{w}" data-height="{h}" data-fps="{FPS}" style="width:{w}px;height:{h}px">'
-        f'{"".join(part["body"])}<div class="full" id="dip" style="background:#000;opacity:0;z-index:6"></div><div class="full" id="flash" style="background:#fff;opacity:0;z-index:7"></div></div>'
+        f'{"".join(part["body"])}{extra}<div class="full" id="dip" style="background:#000;opacity:0;z-index:6"></div><div class="full" id="flash" style="background:#fff;opacity:0;z-index:7"></div></div>'
         f'<script>{code}</script></body></html>')
     return folder
 
@@ -789,7 +851,7 @@ def drop(path: Path) -> float:
 
 
 # How loud each thing sits, and how close together the same sound may come.
-LOUD = {"whoosh": -15, "hit": -10, "click": -11, "riser": -17, "tick": -20, "win": -12}
+LOUD = {"whoosh": -15, "hit": -10, "click": -11, "riser": -17, "tick": -20, "win": -12} | styles.SFX_LOUD
 
 
 def mix(shots: list[dict], cues: list, kit: dict, music: Path | None, folder: Path, out: Path, levels: dict | None = None) -> Path:

@@ -14,19 +14,22 @@ import shutil
 import subprocess
 from pathlib import Path
 
-from . import edit, filmkit, hear, jobs
+from . import edit, filmkit, hear, jobs, people, styles
 from .live import DONE, FAILED, NOW, Watch
 
 log = logging.getLogger("neatcontent.crew")
 
 LOOK_ONLY = "Read,Glob,Grep"
+WEB = "WebSearch"  # runs at Claude's side: the machine itself still reaches nothing new
 MOST = 3  # shots the Judge may send back
 
 
-def run(role: str, prompt: str, folder: Path, job: jobs.Job, home: Path, limit: int, ear: hear.Ear | None = None, runner=None) -> dict | None:
-    """One role, one answer. The guide of a role is <pack>/<role>.md."""
+def run(role: str, prompt: str, folder: Path, job: jobs.Job, home: Path, limit: int, ear: hear.Ear | None = None, runner=None, web: bool = False) -> dict | None:
+    """One role, one answer. The guide of a role is <pack>/<role>.md. web: it may also search the internet, and only search."""
     jobs.plain_dir(folder)
-    cmd = jobs.command(f"{(jobs.PACK / f'{role}.md').read_text()}\n\n{prompt}", None, folder, (), home, jobs.FILM_MODEL, tools=LOOK_ONLY, skill=False)
+    cmd = jobs.command(f"{(jobs.PACK / f'{role}.md').read_text()}\n\n{prompt}", None, folder, (), home, jobs.FILM_MODEL, tools=f"{LOOK_ONLY},{WEB}" if web else LOOK_ONLY, skill=False)
+    if web:
+        cmd.insert(cmd.index("--strict-mcp-config"), f"--allowedTools={WEB}")
     env = jobs.agent_env(job, "", None)
     try:
         if ear and not runner:
@@ -124,7 +127,7 @@ def judge(bot, job: jobs.Job, plan: dict, film: dict, folder: Path, watch: Watch
         for c in plan["cast"]:
             if plan.get("presentation") in ("screens", "badges"):
                 continue
-            for sheet in sorted((Path(bot.home) / "people").glob(f"{c['person']}-*.png"), key=lambda p: p.stat().st_mtime)[-1:] if c["person"] else []:
+            for sheet in [d for d in [filmkit.sheet_of(people.Faces(bot), c["person"])] if d] if c["person"] else []:
                 from PIL import Image
                 with Image.open(sheet) as img:
                     small = box / f"who-{c['person']}.jpg"
@@ -145,6 +148,18 @@ def judge(bot, job: jobs.Job, plan: dict, film: dict, folder: Path, watch: Watch
         return None
 
 
+# ---- the Edit director ----------------------------------------------------------------------------
+def cut(bot, job: jobs.Job, plan: dict) -> dict | None:
+    """How this film is cut: its style, and for every shot how we arrive, what happens in it and what we hear. Names only; styles.directed checks them."""
+    rows = [f"Title: {plan['title']}", f"Idea: {plan['idea']}", f"Kind: {plan.get('format') or 'story with drawn people'}, {plan['ratio']}, {plan['seconds']:g} seconds", f"Music: {plan['music'] or 'none'}"]
+    rows += [f"How they want it to feel: {plan['feel']}"] if plan.get("feel") else []
+    rows += [f"They asked for the style `{plan['edit']['style']}`: keep it."] if plan.get("edit") else []
+    for s in plan["shots"]:
+        rows.append(f"\n{s['n']}. {s['kind']}, {s['seconds']:g} s, scene \u201c{s['scene']}\u201d, enter `{s['enter']}`" + (", the music stops here" if s.get("music") == "off" else ""))
+        rows += [f"   {label}: {s[k]}" for label, k in (("what happens", "tell"), ("said by " + (s["who"] or "a voice"), "line"), ("big words", "text"), ("headline", "headline"), ("score", "score"), ("real screen", "file"), ("close on", "look")) if s.get(k)]
+    return run("edit", f"{styles.catalogue()}\n\nThe film:\n" + "\n".join(rows), jobs.thread_dir(job, bot.home) / "cut", job, bot.home, 150, runner=getattr(bot, "runner", None))
+
+
 # ---- the Scout ----------------------------------------------------------------------------------
 class Reading(hear.Ear):
     """Shows what the Scout opens, in plain words."""
@@ -158,7 +173,9 @@ class Reading(hear.Ear):
         elif event.get("type") == "content_block_stop" and event.get("index") in self.blocks:
             block = self.blocks.pop(event["index"])
             path = Path(hear.field(block["text"], "file_path"))
-            if block["name"] == "Read" and path.name:
+            if block["name"] == WEB and (asked := hear.field(block["text"], "query")):
+                self.note(SCOUT, f"Search the web: {asked[:90]}")
+            elif block["name"] == "Read" and path.name:
                 self.note(SCOUT, "Look at our real product screens" if "screens" in path.parts else f"Read about {path.stem.replace('-', ' ')}")
 
 
@@ -179,20 +196,37 @@ def scout(job: jobs.Job, home: Path, context: str, progress: Path | None, runner
     ear = Reading(progress, film=True, mark="s") if progress else None
     if ear:
         ear.note(SCOUT, "Look up what the film is about")
-    doc = run("scout", f"The pack is the folder {jobs.PACK}.\n\nThe thread:\n{context[-8000:]}\n\nThe film they want:\n{ask}", folder / "scout", job, home, 200, ear, runner)
+    doc = run("scout", f"The pack is the folder {jobs.PACK}.\n\nThe thread:\n{context[-8000:]}\n\nThe film they want:\n{ask}", folder / "scout", job, home, 280, ear, runner, web=True)
     if not doc:
         return ""
     line = lambda v, n: re.sub(r"\s+", " ", v).strip()[:n] if isinstance(v, str) else ""
     rows = lambda k: [r for r in (doc.get(k) if isinstance(doc.get(k), list) else []) if isinstance(r, dict)]
     facts = [(line(f.get("fact"), 300), line(f.get("page"), 60)) for f in rows("facts")][:8]
     facts = [(f, p) for f, p in facts if f and p and (jobs.PACK / p).resolve().is_relative_to(jobs.PACK.resolve()) and (jobs.PACK / p).is_file()]
+    web = [(line(f.get("fact"), 300), line(f.get("link"), 300)) for f in rows("web")][:6]
+    web = [(f, w) for f, w in web if f and re.fullmatch(r"https://[^\s<>\"]+", w)]
+    asks = [{"name": line(r.get("name"), 40), "goal": line(r.get("goal"), 400)} for r in rows("record")][:2]
     screens = [(line(s.get("file"), 100), line(s.get("why"), 300)) for s in rows("screens")][:6]
     screens = [(f, w) for f, w in screens if f.startswith("screens/") and (jobs.PACK / f).resolve().is_relative_to((jobs.PACK / "screens").resolve()) and (jobs.PACK / f).is_file()]
-    (folder / "scout.json").write_text(json.dumps({"facts": facts, "screens": screens, "missing": line(doc.get("missing"), 300)}, indent=1))
+    (folder / "scout.json").write_text(json.dumps({"facts": facts, "screens": screens, "web": web, "record": asks, "missing": line(doc.get("missing"), 300)}, indent=1))
     if ear:
-        ear.note(SCOUT, f"Found {len(facts)} fact{'' if len(facts) == 1 else 's'} and {len(screens)} real screen{'' if len(screens) == 1 else 's'}")
-    if not facts and not screens:
+        ear.note(SCOUT, f"Found {len(facts)} fact{'' if len(facts) == 1 else 's'} and {len(screens)} real screen{'' if len(screens) == 1 else 's'}" + (f", {len(web)} from the web" if web else ""))
+    if not facts and not screens and not web:
         return ""
     return ("\n\nThe Scout read our documentation and screens for this film. Facts you may use:\n" + "\n".join(f"- {f} ({p})" for f, p in facts) +
             "\nReal screens that fit (details in screens/index.json):\n" + "\n".join(f"- {f}: {w}" for f, w in screens) +
+            ("\nFrom the web. Never use these for what neatlogs does, never copy their words, and name the source when a number comes from them:\n" + "\n".join(f"- {f} ({w})" for f, w in web) if web else "") +
             (f"\nNot found anywhere: {line(doc.get('missing'), 300)}" if line(doc.get("missing"), 300) else ""))
+
+
+def recordings(job: jobs.Job, home: Path) -> list[dict]:
+    """What the Scout wants the Camera to record for this film. Asked once."""
+    path = jobs.thread_dir(job, home) / "scout.json"
+    try:
+        doc = json.loads(path.read_text())
+    except (OSError, ValueError):
+        return []
+    asks = doc.pop("record", []) or []
+    if asks:
+        path.write_text(json.dumps(doc, indent=1))
+    return [a for a in asks if a.get("goal")]

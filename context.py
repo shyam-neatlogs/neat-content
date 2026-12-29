@@ -19,7 +19,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 OUT = HERE / "build"
 TOP = ("Dockerfile", "requirements.txt")
-FOLDERS = ("clients", "neatcontent", "library", "bin", "pack", "skill", "scripts", "tests", "boot")
+FOLDERS = ("clients", "neatcontent", "library", "bin", "pack", "skill", "scripts", "tests", "boot", "camera")
 
 
 def git(*args: str) -> str:

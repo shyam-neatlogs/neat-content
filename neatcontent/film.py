@@ -14,9 +14,10 @@ import math
 import os
 import re
 import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from . import crew, direction, edit, feedback, filmkit, jobs, live, people, slackui
+from . import crew, direction, edit, feedback, filmkit, jobs, live, people, slackui, styles
 
 log = logging.getLogger("neatcontent.film")
 
@@ -30,7 +31,7 @@ SHOTS = ("talk", "action", "screen", "card", "end")
 REDO = ("picture", "clip", "voice", "sound", "cut")  # parts of a shot somebody may ask for again although the plan says the same
 LEVELS = ("voice", "music", "sounds")  # dB louder or softer than we would have them
 SMALL = 3  # a fix that draws at most this many shots starts without a press
-STYLE = "bold inked graphic novel, like the cover art of a blockbuster game: confident black ink lines, painted colour, hard film light"
+STYLE = styles.ART["painted"]
 SCREENS = Path(__file__).resolve().parents[1] / "pack" / "screens"  # real product screens anybody may use in a film
 SCREEN = ("file", "look", "cursor", "click", "from_second", "speed")  # what only a shot of a real screen has
 PICTURES, RECORDINGS = (".png", ".jpg", ".jpeg"), (".mp4", ".mov", ".webm")
@@ -191,6 +192,7 @@ def read(path: Path, allowed: dict, folder: Path | None = None, faces: dict | No
             extra["redo"] = redo
             if re.fullmatch(r"\d+:\d+", str(s.get("mark", ""))):
                 extra["mark"] = s["mark"]
+        extra |= styles.shot_edit(s, kind)
         shots.append({**extra, "n": len(shots) + 1, "from": at, "to": at + seconds, "seconds": seconds, "kind": kind, "scene": words(s.get("scene"), 50),
                       "tell": tell, "see": see or tell, "camera": words(s.get("camera"), 120), "who": who if line else "",
                       "line": line, "how": tone(s.get("how")) if line else "", "text": text, "score": numbers,
@@ -214,11 +216,15 @@ def read(path: Path, allowed: dict, folder: Path | None = None, faces: dict | No
         extra["redo"] = ["music"]
         if re.fullmatch(r"\d+", str(doc.get("mark", ""))):
             extra["mark"] = doc["mark"]
+    if look := styles.film_edit(doc.get("edit")):
+        extra["edit"] = look
+    if words(doc.get("feel"), 300):
+        extra["feel"] = words(doc["feel"], 300)
     needs = [words(n, 200) for n in (doc.get("needs") if isinstance(doc.get("needs"), list) else []) if words(n, 200)][:4]
     needs = ([f"{NO_SCREEN} \u201c{m}\u201d. Attach it as a PNG, JPG, MP4, MOV or WEBM." for m in missing] + needs)[:4]
     plan = {"title": words(doc.get("title"), 80) or "Untitled film", "idea": words(doc.get("idea"), 400), "seconds": at,
             "ratio": "9:16" if doc.get("ratio") == "9:16" else "16:9", "world": words(doc.get("world"), 500),
-            "style": words(doc.get("style"), 200) or STYLE, "music": words(doc.get("music"), 300),
+            "style": words(styles.art(words(doc.get("style"), 300)), 300), "music": words(doc.get("music"), 300),
             "cast": cast, "shots": shots, "needs": needs, "missing": missing, **extra}
 
     if brief:
@@ -417,8 +423,10 @@ def fix(before: dict, plan: dict, ask: str) -> dict | None:
     if len(new) > SMALL or len(before["shots"]) - len(plan["shots"]) > SMALL:
         return None
     new, told = fresh(before, plan), scenes(plan)
-    hit = [i for i, shots in enumerate(told, 1) if any(s["n"] in new for s in shots)]
+    look = before.get("edit") != plan.get("edit")  # every scene is cut again, none is drawn or paid for again
+    hit = [] if look else [i for i, shots in enumerate(told, 1) if any(s["n"] in new for s in shots)]
     whole = [w for w, k in (("the captions", "captions"), ("the sound levels", "levels")) if before.get(k) != plan.get(k)]
+    whole += ["the look"] if look else []
     whole += ["the music"] if before["music"] != plan["music"] or plan.get("redo") else []
     gone = len(before["shots"]) > len(plan["shots"])
     if not (hit or whole or gone):
@@ -438,6 +446,8 @@ def shared(plan: dict, shot: dict, kinds: tuple = REDO) -> bool:
 def fresh(before: dict, plan: dict) -> list[int]:
     """The shots that look or sound different from the film before."""
     if any(before.get(k) != plan.get(k) for k in (*direction.FIELDS, "cast")) and plan.get("format"):
+        return [s["n"] for s in plan["shots"]]
+    if before.get("edit") != plan.get("edit"):
         return [s["n"] for s in plan["shots"]]
     bag, drawn = [what(s) for s in before["shots"]], {filmkit.clip_of(before, s) for s in before["shots"] if s["kind"] in filmkit.DRAWN}
     return [s["n"] for s in plan["shots"] if what(s) not in bag or shared(plan, s) or s["kind"] in filmkit.DRAWN and filmkit.clip_of(plan, s) not in drawn]
@@ -709,12 +719,16 @@ def told(plan: dict, found: list[dict]) -> str:
 
 def direct(bot, job: jobs.Job, plan: dict, folder: Path, number: int, watch: live.Watch, fixing: dict | None, only: list[int] | None = None) -> dict:
     """The Editor makes the film, the Judge watches it and may send shots back once. Returns the film and what to say about it."""
-    thread, note = jobs.thread_dir(job, bot.home), ""
-    def make(p, w, tag=""):
+    thread, note, cutting = jobs.thread_dir(job, bot.home), "", None
+    if not fixing and (plan.get("edit") or {}).get("by") != "director":  # works while the pictures are drawn, so it costs no time
+        pool = ThreadPoolExecutor(1)
+        cutting = pool.submit(crew.cut, bot, job, json.loads(json.dumps(plan)))
+        pool.shutdown(wait=False)
+    def make(p, w, tag="", cutter=None):
         if problem := pending(bot.home, folder, p, job.user):
             raise filmkit.Trouble(problem)
-        return filmkit.make(p, folder, thread, voices(bot.home), number, w, people.Faces(bot), tag)
-    film = make(plan, watch)
+        return filmkit.make(p, folder, thread, voices(bot.home), number, w, people.Faces(bot), tag, cutter)
+    film = make(plan, watch, cutter=cutting.result if cutting else None)
     watch.step(len(STEPS) - 1)
     ask = fixing["ask"] if fixing else ""
     found = crew.judge(bot, job, plan, film, folder, watch, ask, fixing["shots"] if fixing else only)

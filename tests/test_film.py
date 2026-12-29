@@ -12,7 +12,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 os.environ["NEATCONTENT_SKILL"] = "/nonexistent"
 
-from neatcontent import app, crew, edit, feedback, film, filmkit, jobs, people  # noqa: E402
+from neatcontent import app, crew, edit, feedback, film, filmkit, jobs, people, styles  # noqa: E402
 from tests.test_bot import EVENT, FakeSlack  # noqa: E402
 from tests.test_feedback import buttons, click  # noqa: E402
 
@@ -156,6 +156,90 @@ class FilmTests(unittest.TestCase):
         html = (edit.page(scenes[0], self.home / "edit") / "index.html").read_text()
         for start in ('data-media-start="1"', 'data-media-start="5"', 'data-media-start="9"'):
             self.assertIn(start, html)
+
+    def test_with_our_google_key_a_picture_never_goes_through_somebody_else(self):
+        import base64, io
+        from PIL import Image
+        jpg = io.BytesIO()
+        Image.new("RGB", (32, 18), "red").save(jpg, "JPEG")
+        ref, out, sent = self.home / "ref.png", self.home / "new.png", []
+        Image.new("RGB", (8, 8)).save(ref)
+
+        def answer(req, timeout=0):
+            sent.append(req)
+            part = {"inlineData": {"mimeType": "image/jpeg", "data": base64.b64encode(jpg.getvalue()).decode()}}
+            return io.BytesIO(json.dumps({"candidates": [{"content": {"parts": [{"text": "here"}, part]}}]}).encode())
+        with mock.patch.dict(os.environ, {"GOOGLE_API_KEY": "g-secret"}), mock.patch.object(filmkit.urllib.request, "urlopen", answer), \
+                mock.patch.object(filmkit, "call", side_effect=AssertionError("not through ElevenLabs")):
+            filmkit.draw("a red wall", "9:16", out, [ref])
+            filmkit.draw("a red wall", "9:16", out, [ref])
+        self.assertEqual(len(sent), 1)  # what is there is not paid for twice
+        self.assertTrue(sent[0].full_url.startswith("https://generativelanguage.googleapis.com/"))
+        self.assertNotIn("g-secret", sent[0].full_url + sent[0].data.decode())
+        body = json.loads(sent[0].data)
+        self.assertEqual(body["generationConfig"]["imageConfig"], {"aspectRatio": "9:16", "imageSize": "2K"})
+        self.assertEqual([next(iter(p)) for p in body["contents"][0]["parts"]], ["inlineData", "text"])
+        with Image.open(out) as img:
+            self.assertEqual(img.format, "PNG")
+
+    def test_a_refused_google_picture_says_why(self):
+        import io
+        with mock.patch.dict(os.environ, {"GOOGLE_API_KEY": "g"}), mock.patch.object(
+                filmkit.urllib.request, "urlopen", lambda *a, **k: io.BytesIO(b'{"candidates":[{"finishReason":"IMAGE_SAFETY"}]}')):
+            with self.assertRaisesRegex(RuntimeError, "IMAGE_SAFETY"):
+                filmkit.draw("x", "16:9", self.home / "no.png")
+        self.assertFalse((self.home / "no.png").exists())
+
+    def cut_plan(self, **more):
+        shot = lambda n, kind, s=3, **k: {"n": n, "kind": kind, "seconds": s, "enter": "cut", "music": "", **k}
+        return {"shots": [shot(1, "action"), shot(2, "action", 1.25), shot(3, "screen"), shot(4, "card"), shot(5, "action", music="off"), shot(6, "end")], **more}
+
+    def test_the_edit_director_only_moves_what_we_know_and_inside_our_limits(self):
+        plan = self.cut_plan()
+        name = styles.directed(plan, {"style": "trailer", "shots": [
+            {"n": 1, "enter": "whip", "fx": ["mono", "explode", "shake", "lines"]}, {"n": 2, "enter": "burn"}, {"n": 3, "enter": "push", "fx": ["confetti", "circle"]},
+            {"n": 4, "enter": "teleport", "fx": ["confetti"], "motion": "pop", "sfx": [{"name": "boom", "at": 9}, {"name": "rm -rf"}]},
+            {"n": 5, "enter": "flash", "fx": ["shake"]}, {"n": 6, "enter": "soft", "fx": ["confetti"], "line": "new words"}, {"n": 99, "enter": "flash"}, "x"]})
+        self.assertEqual((name, plan["edit"]), ("trailer", {"style": "trailer", "by": "director"}))
+        self.assertEqual([s["enter"] for s in plan["shots"]], ["cut", "cut", "push", "cut", "cut", "soft"])  # the first, a short one, an unknown one, the silence
+        self.assertEqual([s.get("fx") for s in plan["shots"]], [["mono", "shake"], None, ["circle"], ["confetti"], None, None])  # confetti once
+        self.assertEqual(plan["shots"][3]["sfx"], [{"name": "boom", "at": 0}])
+        self.assertNotIn("line", plan["shots"][5])
+
+    def test_what_they_asked_for_wins_and_a_missing_director_stops_nothing(self):
+        plan = self.cut_plan(edit={"style": "funny"})
+        self.assertEqual(styles.directed(plan, {"style": "human", "shots": []}), "funny")
+        plan = self.cut_plan(edit={"style": "funny"})
+        self.assertEqual(styles.directed(plan, None), "funny")
+        plan = self.cut_plan()
+        self.assertEqual((styles.directed(plan, None), "edit" in plan), ("bold", False))
+        plan = self.cut_plan(format="lesson", presentation="screens")
+        self.assertEqual(styles.directed(plan, {"shots": [{"n": 3, "enter": "spin", "fx": ["shake", "arrow"]}]}), "tutorial")
+        self.assertEqual((plan["shots"][2]["enter"], plan["shots"][2]["fx"]), ("cut", ["arrow"]))  # a film that is read stays calm
+
+    def test_the_guides_and_the_code_know_the_same_names(self):
+        guide, writer = (jobs.PACK / "edit.md").read_text(), (jobs.PACK / "film.md").read_text()
+        for n in styles.STYLES:
+            self.assertIn(f"`{n}`", guide)
+            self.assertIn(f"`{n}`", writer)
+        for n in styles.ART:
+            self.assertIn(f"`{n}`", writer)
+            self.assertLessEqual(len(styles.ART[n]), 300)  # read again it must stay the same words, or a fix draws the whole film new
+        self.assertEqual(set(styles.KNOWN), set(edit.ENTER))
+
+    def test_another_look_is_a_fix_that_draws_nothing(self):
+        plan = json.loads(json.dumps(self.plan()))
+        plan |= {"missing": plan.get("missing", []), "needs": []}
+        found = film.fix(plan, {**plan, "edit": {"style": "terminal"}}, "make it look like a terminal")
+        self.assertEqual((found["whole"], found["scenes"]), (["the look"], []))
+        self.assertEqual(found["shots"], [s["n"] for s in plan["shots"]])  # the Judge looks at all of it
+
+    def test_big_words_fit_also_when_the_longest_word_comes_last(self):
+        from PIL import ImageFont
+        for face in {styles.of({"edit": {"style": n}})["font"] for n in styles.STYLES}:
+            rows, size = edit.fit("41 refunds", 928, 440, 90, 3, face)
+            font = ImageFont.truetype(str(face), size)
+            self.assertLessEqual(max(font.getlength(r) for r in rows), 928, face.name)
 
     def test_a_lost_job_is_forgotten_and_one_part_is_made_once(self):
         out = self.home / "p.png"
