@@ -271,7 +271,7 @@ class StreamTests(unittest.TestCase):
         self.assertEqual(tasks[-1]["status"], "complete")
         self.assertEqual("".join(t.get("output", "") for t in tasks), "Build four cells\n"); self.assertEqual(tasks[-1]["title"], "Build the board")
         stop = [c[1] for c in slack.calls if c[0] == "api" and c[1]["method"] == "chat.stopStream"][0]
-        self.assertEqual([e["text"]["text"] for e in stop["blocks"][0]["elements"]], ["Approve", "Revise", "Not right"])
+        self.assertEqual([e["text"]["text"] for e in stop["blocks"][0]["elements"]], ["Approve", "👍 Like", "👎 Dislike", "Give feedback", "Teach it my voice"])
         self.assertFalse([c for c in slack.calls if c[0] == "post"])  # reply went into the stream
 
     def test_falls_back_to_an_updated_message_when_streaming_is_refused(self):

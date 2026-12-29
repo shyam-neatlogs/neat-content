@@ -20,7 +20,7 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
-from . import choices, feedback, jobs, mcp, personas, progress, slackui
+from . import choices, feedback, jobs, learn, mcp, personas, progress, slackui
 from .store import Store
 
 log = logging.getLogger("neatcontent")
@@ -130,6 +130,8 @@ class Bot:
         if not may_ask(user):
             if not quiet:
                 self.client.chat_postMessage(channel=channel, thread_ts=thread, text=NOT_ALLOWED)
+            return
+        if learn.on_message(self, event):  # about how they write, not a request for a draft
             return
         ahead = self.queue.qsize() + (1 if self.busy else 0)
         job = jobs.Job(channel=channel, thread=thread, user=user, text=event.get("text", ""), ts=ts)
@@ -287,6 +289,9 @@ class Bot:
                     return jobs.Result(ok=False, reply="cancelled")
                 mcp.mark(self.store, job.ref, "running")
             job.user_name = job.user_name or self.name_of(job.user)
+            if job.kind == "learn":
+                result = learn.work(self, job)
+                return result
             path = jobs.thread_dir(job, self.home) / "progress" / f"{jobs.safe(job.ts or job.thread)}.jsonl"
             jobs.thread_dir(job, self.home).mkdir(parents=True, exist_ok=True)
             jobs.plain_dir(path.parent)
@@ -319,7 +324,7 @@ class Bot:
                 self.store.save_drafts(job.user, job.channel, job.thread, result.debug.get("run", 0),
                                        jobs.clean_ask(job.text), result.drafts, key)
             ui.finish(progress.read(path), result.reply, result.ok, time.monotonic() - started,
-                      feedback.draft_value(job.user, key), is_draft)
+                      feedback.draft_value(job.user, key), is_draft, learn.invite(self, job))
             self.deliver(job, result, doc)
             return result
         except Exception as error:
@@ -427,7 +432,7 @@ class Bot:
                          "text": f"(picked {label}) {action.get('value', '')}"})
 
     def on_feedback(self, body: dict) -> None:
-        """A press on Approve / Revise / Not right, on a reason, or on Remember / No / Undo."""
+        """A press on Approve / Like / Dislike / Give feedback, on a reason, or on Remember / No / Undo."""
         action = (body.get("actions") or [{}])[0]
         aid, value = str(action.get("action_id", "")), str(action.get("value", ""))
         user = (body.get("user") or {}).get("id", "")
@@ -448,7 +453,7 @@ class Bot:
         def say(text: str, blocks: list | None = None) -> None:
             self.client.chat_postMessage(channel=channel, thread_ts=thread, text=text, **({"blocks": blocks} if blocks else {}))
 
-        if aid in (feedback.APPROVE, feedback.REVISE, feedback.BAD) or aid.startswith(feedback.WHY):
+        if aid in (feedback.APPROVE, feedback.LIKE, feedback.REVISE, feedback.BAD) or aid.startswith(feedback.WHY):
             owner, job_key = feedback.owner_and_job(value)
             if owner != user:  # a verdict on a draft is the asker's to give
                 self.whisper(channel, thread, user, NOT_YOURS)
@@ -457,15 +462,26 @@ class Bot:
             self.store.event(user, channel, thread, job_key, "approve")
             learned = self.learn_from_approval(user, name, channel, thread, job_key)
             replace(f":white_check_mark: Approved by {name}" + (". I saved what changed from my first draft." if learned else ""))
+        elif aid == feedback.LIKE:
+            self.store.event(user, channel, thread, job_key, "like")
+            folder = jobs.persona_dir(self.home, user)
+            for d in [d for d in self.store.drafts(user, channel, thread) if folder and d["job"] == job_key]:
+                personas.save_liked(folder, d["platform"], f"{channel}-{job_key}", d["body"])
+            replace(f"{name} liked this", feedback.liked(message.get("blocks")))
         elif aid == feedback.REVISE:
-            self.store.event(user, channel, thread, job_key, "revise")
             self.follow(channel, thread)
+            try:  # the box closes by itself if they change their mind; the buttons stay until they send
+                self.client.views_open(trigger_id=body.get("trigger_id"), view=feedback.box(channel, thread, value))
+                return
+            except Exception as error:
+                log.warning("could not open the feedback box: %s", slackui._err(error))
+            self.store.event(user, channel, thread, job_key, "revise")
             replace(f"{name} asked for changes")
             say(feedback.ASK_CHANGE)
         elif aid == feedback.BAD:
             self.store.event(user, channel, thread, job_key, "not_right")
             self.follow(channel, thread)
-            replace(f"{name} said this is not right")
+            replace(f"{name} disliked this")
             say(feedback.ASK_WHY, feedback.why_blocks(value))
         elif aid.startswith(feedback.WHY):
             label, instruction = feedback.REASONS[min(int(aid[len(feedback.WHY):] or 0), len(feedback.REASONS) - 1)]
@@ -504,6 +520,20 @@ class Bot:
                 personas.write_rules(folder, self.store.rules(user))
                 personas.changelog(folder, f'Removed a rule at {name}\'s request: "{rule["rule"]}"')
             replace("Removed.", [feedback.note(f"Removed: {rule['rule']}")])
+
+    def on_feedback_text(self, user: str, view: dict) -> None:
+        """What someone typed in the feedback box: shown in the thread, kept, and the next round starts."""
+        channel, thread, value = (str(view.get("private_metadata", "")).split("\n") + ["", "", ""])[:3]
+        words = (((view.get("state") or {}).get("values") or {}).get("words") or {}).get("words") or {}
+        text = str(words.get("value") or "").strip()
+        owner, job_key = feedback.owner_and_job(value)
+        if not (channel and thread and text) or owner != user or not may_ask(user):
+            return
+        self.store.event(user, channel, thread, job_key, "feedback", text)
+        self.client.chat_postMessage(channel=channel, thread_ts=thread, text=f"{self.name_of(user)}'s feedback: {text}"[:2900],
+                                     blocks=[{"type": "section", "text": {"type": "plain_text", "emoji": True, "text": f"\U0001F4AC {self.name_of(user)}: {text}"[:2900]}}])
+        self.on_mention({"user": user, "channel": channel, "thread_ts": thread, "ts": f"{time.time():.6f}", "team": self.team,
+                         "text": text})
 
     def learn_from_approval(self, user: str, name: str, channel: str, thread: str, job_key: str) -> bool:
         """When the approved draft is a reworked version of an earlier one, keep the first, the approved
@@ -581,6 +611,17 @@ def main() -> None:
     def pressed(ack, body):
         ack()
         bot.on_feedback(body)
+
+    @app.view(feedback.VIEW)
+    def typed(ack, body, view):
+        ack()
+        bot.on_feedback_text((body.get("user") or {}).get("id", ""), view)
+
+    @app.action(_re.compile(learn.PATTERN))
+    def learning(ack, body):
+        ack()
+        if may_ask((body.get("user") or {}).get("id", "")):
+            learn.on_press(bot, body)
 
     port = os.environ.get("NEATCONTENT_MCP_PORT", "")
     if port.isdigit():  # the same bot for Claude Code and other MCP clients; this machine only

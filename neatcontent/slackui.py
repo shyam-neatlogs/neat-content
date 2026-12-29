@@ -50,9 +50,9 @@ class Calm:
         return lambda *args, **kw: target(*calm(args), **calm(kw))
 
 
-def feedback_blocks(job_key: str, draft: bool = True) -> list[dict]:
-    """Approve / Revise / Not right under a draft. Chat answers and failures get no buttons."""
-    return feedback.draft_buttons(job_key) if draft else []
+def feedback_blocks(job_key: str, draft: bool = True, more: list | tuple = ()) -> list[dict]:
+    """Approve / Like / Dislike / Give feedback under a draft. Chat answers and failures get no buttons."""
+    return feedback.draft_buttons(job_key, more) if draft else []
 
 
 def task_status(call: dict) -> str:
@@ -183,8 +183,8 @@ class ThreadUI:
 
     # 3. reply -------------------------------------------------------------------------
     def finish(self, records: list[dict], reply: str, ok: bool, seconds: float, job_key: str,
-               draft: bool = True) -> None:
-        buttons = feedback_blocks(job_key, draft and ok)
+               draft: bool = True, more: list | tuple = ()) -> None:
+        buttons = feedback_blocks(job_key, draft and ok, more)
         reply = reply.strip() or ("Done." if ok else "That didn't work. Try again, or ask for something smaller.")
         self.final = True
         if records:

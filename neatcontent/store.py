@@ -14,6 +14,7 @@ create table if not exists drafts (id integer primary key, at text, user text, c
                                    run integer, platform text, ask text, body text);
 create table if not exists rules (id integer primary key, at text, user text, rule text, status text,
                                   channel text, thread text);
+create table if not exists learning (id integer primary key, at text, user text, channel text, thread text, state text);
 """
 
 
@@ -89,3 +90,13 @@ class Store:
 
     def rules(self, user: str) -> list[dict]:
         return self.rows("select * from rules where user=? and status='active' order by id", user)
+
+    # learning how someone writes (learn.py) -----------------------------------------------
+    def learning(self, user: str, channel: str, thread: str, state: str) -> None:
+        self.run(lambda db: db.execute("insert into learning (at, user, channel, thread, state) values (?,?,?,?,?)",
+                                       (now(), user, channel, thread, state)))
+
+    def learning_state(self, user: str, channel: str, thread: str) -> str:
+        found = self.rows("select state from learning where user=? and channel=? and thread=? order by id desc limit 1",
+                          user, channel, thread)
+        return found[0]["state"] if found else ""

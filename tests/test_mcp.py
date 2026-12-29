@@ -80,7 +80,7 @@ class McpTests(unittest.TestCase):
         self.assertEqual(job["status"], "done")
         self.assertEqual(job["drafts"], {"x": "first draft"})
         self.assertIn("post", job["reply"])
-        self.assertEqual(buttons(self.slack), ["Approve", "Revise", "Not right"])  # finish it in Slack
+        self.assertEqual(buttons(self.slack), ["Approve", "👍 Like", "👎 Dislike", "Give feedback", "Teach it my voice"])  # finish it in Slack
 
     def test_a_job_is_only_visible_to_its_owner(self):
         made = self.api.create_content("U1", "x post about replay")

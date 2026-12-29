@@ -70,6 +70,13 @@ def write_rules(folder: Path, rules: list[dict]) -> None:
     (folder / "lint.json").write_text(json.dumps({"rules": checks_for([r["rule"] for r in rules])}, indent=1))
 
 
+def save_liked(folder: Path, platform: str, thread: str, body: str) -> None:
+    """A draft they liked: its angle and shape worked. The next draft sees the latest few."""
+    out = folder / "liked" / re.sub(r"[^a-z0-9_-]", "_", platform.lower())[:32]
+    out.mkdir(parents=True, exist_ok=True)
+    (out / f"{today()}-{re.sub(r'[^A-Za-z0-9]', '_', thread)[:40]}.md").write_text(body.strip() + "\n")
+
+
 def save_contrast(folder: Path, platform: str, thread: str, first: str, final: str, said: list[str]) -> Path:
     """What a machine draft got wrong for this person, in their own words, for the next draft to read."""
     out = folder / "contrast" / re.sub(r"[^a-z0-9_-]", "_", platform.lower())[:32]

@@ -83,7 +83,7 @@ class FeedbackTests(unittest.TestCase):
     def test_a_draft_gets_three_buttons_and_chat_gets_none(self):
         bot = self.bot(writer(["first"]))
         self.ask(bot)
-        self.assertEqual(buttons(self.slack), ["Approve", "Revise", "Not right"])
+        self.assertEqual(buttons(self.slack), ["Approve", "👍 Like", "👎 Dislike", "Give feedback", "Teach it my voice"])
         bot = self.bot(writer([""], reply="Morning! What are we writing today?"))
         self.ask(bot, ts="300.1", thread_ts="300.1")  # its own thread: no draft of its own
         self.assertEqual(buttons(self.slack), [])

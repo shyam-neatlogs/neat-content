@@ -57,6 +57,7 @@ class Job:
     ts: str = ""  # the mention itself, for the finish reaction
     team: str = ""  # Slack team id, for streaming in channels
     quiet: bool = False  # a reply in a followed thread, without a mention: may not be for us
+    kind: str = ""  # "learn": read someone's posts (learn.py); empty: write something
     ref: str = ""  # set when the request came through MCP: the job id its caller polls
 
 

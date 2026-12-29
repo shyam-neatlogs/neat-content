@@ -3,7 +3,9 @@ from __future__ import annotations
 
 import re
 
-APPROVE, REVISE, BAD = "neatcontent_fb_approve", "neatcontent_fb_revise", "neatcontent_fb_bad"
+APPROVE, LIKE, BAD = "neatcontent_fb_approve", "neatcontent_fb_like", "neatcontent_fb_bad"
+REVISE = "neatcontent_fb_revise"  # opens a box to type in
+VIEW = "neatcontent_feedback_box"
 WHY = "neatcontent_why_"
 RULE_SAVE, RULE_SKIP, RULE_UNDO = "neatcontent_rule_save", "neatcontent_rule_skip", "neatcontent_rule_undo"
 PATTERN = r"^neatcontent_(fb|why|rule)_"
@@ -48,14 +50,37 @@ def said(ask: str) -> str:
     return f"({pressed.group(1)})" if pressed else (ask or "")[:500]
 
 
-def draft_buttons(value: str) -> list[dict]:
-    return [{"type": "actions", "elements": [button(APPROVE, "Approve", value, "primary"),
-                                             button(REVISE, "Revise", value), button(BAD, "Not right", value)]}]
+def draft_buttons(value: str, more: list | tuple = ()) -> list[dict]:
+    return [{"type": "actions", "elements": [button(APPROVE, "Approve", value, "primary"), button(LIKE, "👍 Like", value),
+                                             button(BAD, "👎 Dislike", value), button(REVISE, "Give feedback", value), *more]}]
 
 
 def why_blocks(job_key: str) -> list[dict]:
     return [{"type": "section", "text": {"type": "mrkdwn", "text": ASK_WHY}},
-            {"type": "actions", "elements": [button(f"{WHY}{i}", label, job_key) for i, (label, _) in enumerate(REASONS)]}]
+            {"type": "actions", "elements": [button(f"{WHY}{i}", label, job_key) for i, (label, _) in enumerate(REASONS)]
+             + [button(REVISE, "Something else", job_key)]}]
+
+
+def liked(blocks: list[dict]) -> list[dict]:
+    """The same message once it is liked: a line saying so, and the other buttons stay."""
+    out = []
+    for b in blocks or []:
+        if b.get("type") == "actions":
+            out.append(note("👍 You liked this one."))
+            b = {**b, "elements": [e for e in b["elements"] if e.get("action_id") not in (LIKE, BAD)]}
+        out.append(b)
+    return out[:50]
+
+
+def box(channel: str, thread: str, value: str, title: str = "Give feedback") -> dict:
+    """The window where someone types what should change. It carries where to answer and whose draft it is."""
+    return {"type": "modal", "callback_id": VIEW, "private_metadata": "\n".join([channel, thread, value])[:2900],
+            "title": {"type": "plain_text", "text": title}, "submit": {"type": "plain_text", "text": "Send feedback"},
+            "close": {"type": "plain_text", "text": "Cancel"},
+            "blocks": [{"type": "input", "block_id": "words", "label": {"type": "plain_text", "text": "What should change?"},
+                        "element": {"type": "plain_text_input", "action_id": "words", "multiline": True, "max_length": 2000,
+                                    "focus_on_load": True,
+                                    "placeholder": {"type": "plain_text", "text": "Shorter. Open with the number. Drop the last line."}}}]}
 
 
 def remember_blocks(rule_id: int, rule: str) -> list[dict]:

@@ -84,6 +84,13 @@ def show(folder: Path, platform: str, topic: str = "", n: int = 5, kind: str = "
         out += [f"\n## Measured on their real {platform} posts ({kind})",
                 ", ".join(f"{k.replace('_pct', ' %').replace('_', ' ')}: {v}" for k, v in stats.items())]
     picked = pick(folder, platform, topic, n, kind, long)
+    if len(picked) < 3 and kind == "orig":  # too few here to hear a voice: their other posts still carry it
+        for place, form in ((platform, "quote"), (*[p for p in ("linkedin", "x") if p != platform], "orig")):
+            more = [s for s in pick(folder, place, topic, n, form, long) if s["id"] not in [p["id"] for p in picked]]
+            if more and place != platform:
+                out.append(f"\nFew real {platform} posts are saved, so some below are from {place}. Take the voice from "
+                           f"them, and the length and shape from the platform rules.")
+            picked = (picked + more)[:n]
     if picked:
         out.append(f"\n## {len(picked)} real posts (verbatim; copy the rhythm, length and punctuation, never the words)")
         for s in picked:
@@ -93,6 +100,10 @@ def show(folder: Path, platform: str, topic: str = "", n: int = 5, kind: str = "
             out.append(s["text"])
     else:
         out.append(f"\nNo real {platform} posts are saved for them. Use the habits above and the company voice.")
+    liked = sorted((folder / "liked" / platform).glob("*.md"))[-2:]
+    if liked:
+        out.append("\n## Machine drafts they liked (the angle and shape worked; their real posts still carry the voice)")
+        out += ["---\n" + p.read_text().strip() for p in liked]
     pairs = sorted((folder / "contrast" / platform).glob("*.md"))[-3:]
     if pairs:
         out.append("\n## Where a machine draft missed their voice (learn from the difference)")
