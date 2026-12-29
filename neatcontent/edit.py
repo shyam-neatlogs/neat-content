@@ -84,11 +84,12 @@ def groups(words: list, most: int = 3) -> list[list]:
     out, cur = [], []
     for i, w in enumerate(words):
         cur.append(w)
-        pause = i + 1 < len(words) and words[i + 1][1] - w[2] > 0.18
-        if len(cur) >= most or pause or re.search(r"[.?!,\u2026]$", w[0]):
-            out.append(cur)
+        pause = i + 1 < len(words) and words[i + 1][1] - w[2] > 0.3
+        if pause or i + 1 == len(words) or re.search(r"[.?!,\u2026]$", w[0]):
+            parts = -(-len(cur) // most)  # even parts: never one word left alone on the screen
+            out += [cur[len(cur) * k // parts:len(cur) * (k + 1) // parts] for k in range(parts)]
             cur = []
-    return out + ([cur] if cur else [])
+    return out
 
 
 # ---- the page -------------------------------------------------------------------------------------
@@ -119,7 +120,7 @@ video.full,img.full{object-fit:cover}
 .desk{position:absolute;inset:0;background:radial-gradient(120% 90% at 28% 12%,#2a3140 0%,#141820 48%,#0a0c10 100%);perspective:2600px;overflow:hidden}
 .page{position:absolute;overflow:hidden;background:#fff;box-shadow:0 60px 140px rgba(0,0,0,.6),0 0 0 1px rgba(255,255,255,.12);transform-origin:0 0}
 .page>img,.page>video{position:absolute;left:0;top:0;width:100%;height:100%;object-fit:cover;object-position:top}
-.spot{position:absolute;border-radius:10px;opacity:0;box-shadow:0 0 0 4000px rgba(9,11,15,.42)}
+.spot{position:absolute;border-radius:10px;opacity:0;box-shadow:0 0 0 3px #ffb02e,0 0 0 4000px rgba(8,12,26,.74)}
 .cursor{position:absolute;left:0;top:0;transform-origin:4px 4px;filter:drop-shadow(0 6px 10px rgba(0,0,0,.35));white-space:nowrap}
 .cursor b{position:absolute;left:40px;top:46px;font-size:27px;font-weight:650;padding:5px 14px 6px;border-radius:8px;color:#15130d;letter-spacing:-.01em}
 .big{position:absolute;font-weight:700;line-height:.98;letter-spacing:-.045em}.w{display:inline-block;will-change:transform}
@@ -159,8 +160,9 @@ S.forEach((s,i)=>{
     else tl.fromTo(p,{x:prev.x+s.page.w*.05,y:prev.y+60,scale:prev.z*.93,rotationY:-15,rotationX:7},{x:prev.x,y:prev.y,scale:prev.z,rotationY:-5,rotationX:2.5,duration:.7,ease:'expo.out'},s.at);
     s.page.looks.forEach((l,k)=>{
       tl.to(p,{x:l.x,y:l.y,scale:l.z,rotationY:0,rotationX:0,duration:l.move,ease:'power3.inOut'},l.t);
-      tl.to('#sp'+i+'-'+k,{opacity:1,duration:.25,ease:'power2.out'},l.t+l.move-.12);
-      const next=s.page.looks[k+1]; if(next) tl.to('#sp'+i+'-'+k,{opacity:0,duration:.18},next.t);
+      const b=l.box, at={left:b[0],top:b[1],width:b[2],height:b[3]}, sp='#sp'+i;
+      if(!k) tl.set(sp,s.page.spot?{left:s.page.spot[0],top:s.page.spot[1],width:s.page.spot[2],height:s.page.spot[3],opacity:1}:at,s.at);
+      if(k||s.page.spot) tl.to(sp,Object.assign({duration:l.move,ease:'power3.inOut'},at),l.t); else tl.to(sp,{opacity:1,duration:.35,ease:'power2.out'},l.t+l.move*.45);
     });
     if(!s.page.looks.length) tl.to(p,{scale:prev.z*1.07,x:prev.x-s.page.w*.035,rotationY:-2,duration:Math.max(s.dur-.7,.1),ease:'none'},s.at+.7);
     const c=s.page.cursor;
@@ -207,7 +209,7 @@ def page_of(shot: dict, w: int, h: int, at: float, before: dict | None = None) -
         left = min(max(left, w - rest_w * z), 0) if rest_w * z > w else (w - rest_w * z) / 2
         top = min(max(top, h - height * z), 0) if height * z > h else (h - height * z) / 2
         looks.append({"t": snap(at + first + k * room / n), "move": round(move, 3), "z": round(z, 4), "x": round(left, 1), "y": round(top, 1), "box": [round(v, 1) for v in (bx - 8, by - 8, bw + 16, bh + 16)]})
-    out = {"w": round(rest_w), "h": round(height), "rest": rest, "looks": looks, "cursor": None, "flat": bool(before)}
+    out = {"w": round(rest_w), "h": round(height), "rest": rest, "looks": looks, "cursor": None, "flat": bool(before), "spot": before["box"] if before else None}
     if shot.get("cursor") and looks:
         last = looks[-1]
         x, y = last["box"][0] + last["box"][2] * (0.55 if shot.get("click") else 0.93), last["box"][1] + last["box"][3] * (0.6 if shot.get("click") else 0.86)  # beside the words, unless it clicks
@@ -267,7 +269,7 @@ def compose(plan: dict, shots: list[dict], folder: Path) -> tuple[Path, list[tup
             film = src.endswith((".mp4", ".mov", ".webm"))
             inner = (f'<video id="v{i}" muted playsinline src="{src}" {span} data-media-start="{s.get("from_second", 0)}" data-playback-rate="{s.get("speed", 1)}" data-track-index="0"></video>'
                      if film else f'<img src="{src}">')
-            marks = "".join('<div class="spot" id="sp{}-{}" style="left:{}px;top:{}px;width:{}px;height:{}px"></div>'.format(i, q, *l["box"]) for q, l in enumerate(p["looks"]))
+            marks = f'<div class="spot" id="sp{i}"></div>' if p["looks"] else ""  # one light that travels with the camera
             hand = ""
             if p["cursor"]:
                 tint = "#ffb02e" if plan["cast"] and s["cursor"] == plan["cast"][0]["name"] else "#7ed0ff"
@@ -355,7 +357,7 @@ def render(folder: Path, out: Path, say=lambda done, of: None, limit: int = 2400
     env |= {"HYPERFRAMES_NO_TELEMETRY": "1", "HYPERFRAMES_NO_UPDATE_CHECK": "1", "DO_NOT_TRACK": "1", "HYPERFRAMES_BROWSER_PATH": chrome,
             "PRODUCER_HEADLESS_SHELL_PATH": chrome, "PUPPETEER_EXECUTABLE_PATH": chrome}
     cmd = ["nice", "node", str(TOOLS / "hyperframes" / "bin" / "hyperframes.mjs"), "render", str(folder), "-o", str(out), "--fps", str(FPS), "--crf", "17",
-           "--max-bitrate", "14M", "--keyframe-interval", "2", "--workers", os.environ.get("NEATCONTENT_WORKERS", "auto")]
+           "--max-bitrate", "14M", "--keyframe-interval", "2", "--workers", os.environ.get("NEATCONTENT_WORKERS") or str(min(max((os.cpu_count() or 2) - 1, 1), 4))]
     import threading
     proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace", env=env, cwd=folder)
     stop, tail = threading.Timer(limit, proc.kill), []

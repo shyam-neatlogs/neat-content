@@ -179,14 +179,14 @@ def shot_prompt(plan: dict, shot: dict) -> str:
         face = (f" {shot['who']} is in the {'right' if right else 'left'} third of the frame, turned three quarters to the {'left' if right else 'right'}, talking to someone "
                 f"just outside the frame, not looking into the lens. The whole mouth is clearly visible.")
     if shot.get("text"):  # big words go at the top of the picture: no face may be there
-        face += " Everybody's head stays below the top third of the picture, which shows only plain background."
+        face += " Wide framing with air above: everybody's head stays below the top third of the picture, where we see the wall, window or sky of the place."
     else:
-        face += " Nothing important in the lowest fifth of the picture: subtitles go there."
+        face += " Faces and hands stay in the upper four fifths of the picture. The desk, floor or clothes go on right down to the lower edge."
     return (f"One frame of a film, {plan['style']}. {shot['camera'] or 'Medium shot'}. {shot['see']}{face} {people} Place: {shot.get('place') or plan['world']}. "
-            f"What the shot says wins over the place: something it calls gone, empty or broken is gone, empty or broken. {len(seen)} "
+            f"A thing somebody wears exists once: nobody holds a second one. What the shot says wins over the place: something it calls gone, empty or broken is gone, empty or broken. {len(seen)} "
             f"of the reference people are in this shot, with the same faces, hair and exactly the same clothes, also in the dark; everybody "
             f"else has a clearly different face, age and clothes. Exactly the art style of the reference pictures, never a photograph. One single "
-            f"picture that fills the frame to every edge: no panels, no speech bubbles, no split screen, no black bars. Rich saturated colour, one warm "
+            f"picture that fills the frame to every edge: no panels, no speech bubbles, no split screen, no border, no empty strip along any edge. Rich saturated colour, one warm "
             f"light and one cool light, deep shadows, cinematic composition, {plan['ratio']}. {PLAIN}")
 
 
@@ -209,7 +209,28 @@ def picture(plan: dict, shot: dict, folder: Path, refs: dict) -> Path:
     body = {"model_id": PICTURE, "prompt": prompt, "aspect_ratio": plan["ratio"], "resolution": "2K"}
     if seen and not out.exists():
         body["images"] = [inline(r) for r in seen]
-    return fetch("flows/image", body, out)
+    return whole(fetch("flows/image", body, out))
+
+
+def strip(img) -> int:
+    """How many rows at the top are one flat bar and not part of the picture."""
+    small = img.convert("L").resize((64, img.height), 4)  # 4: box, the average of what it covers
+    rows = [small.crop((0, y, 64, y + 1)).getextrema() for y in range(img.height * 35 // 100)]
+    flat = next((y for y, (low, high) in enumerate(rows) if high - low > 14 or abs(low - rows[0][0]) > 14), len(rows))
+    return flat + img.height // 150 if flat > img.height * 0.015 else 0  # and the ink line that closes it
+
+
+def whole(path: Path) -> Path:
+    """The picture model sometimes leaves a flat bar along an edge. Cut it off and fill the frame again."""
+    from PIL import Image, ImageOps
+    with Image.open(path) as img:
+        img = img.convert("RGB")
+    cut = [strip(img.transpose(turn) if turn is not None else img) for turn in (Image.Transpose.ROTATE_270, None, Image.Transpose.ROTATE_90, Image.Transpose.ROTATE_180)]
+    if any(cut):
+        part = path.with_name(path.stem + ".part.png")
+        ImageOps.fit(img.crop((cut[0], cut[1], img.width - cut[2], img.height - cut[3])), img.size, Image.Resampling.LANCZOS).save(part)
+        part.replace(path)
+    return path
 
 
 def gather(work, items: list, watch: Watch, label, tool: str, workers: int = 8) -> dict:
@@ -295,17 +316,44 @@ def length(path: Path) -> float:
     return int(h) * 3600 + int(m) * 60 + float(s)
 
 
+WRITING = 0.003  # measured on six real clips: clean ones up to 0.0001, ones with subtitles from 0.0077
+
+
+def written(clip: Path, still: Path) -> float:
+    """How much of the lower part turned white that was not white in the picture we sent: subtitles nobody asked for."""
+    from PIL import Image, ImageChops
+    size, most = (640, 360), 0.0
+    with Image.open(still) as img:
+        before = img.convert("L").resize(size)
+    for part in (0.3, 0.6, 0.85):
+        shot = clip.with_name(f"{clip.stem}-look.png")
+        edit.ff("-ss", f"{length(clip) * part:.2f}", "-i", str(clip), "-frames:v", "1", "-vf", "scale=640:360", str(shot))
+        with Image.open(shot) as img:
+            now = img.convert("L")
+        shot.unlink()
+        new = ImageChops.multiply(now.point(lambda v: 255 if v > 225 else 0), before.point(lambda v: 255 if v < 150 else 0)).crop((0, 240, 640, 360))
+        most = max(most, new.histogram()[255] / (640 * 120))
+    return most
+
+
 def moving(plan: dict, shot: dict, still: Path, voice: Path | None, folder: Path) -> Path | None:
     """The shot as a clip."""
     if shot["kind"] == "talk" and voice:
-        out = place(folder, "clips", name("talk", still.name, voice.name), ".mp4")
-        return fetch("flows/video", {"model_id": TALK, "image": inline(still), "audio": inline(voice)}, out)
+        tries = []
+        for again in range(2):  # this model takes no words, and now and then it writes subtitles of its own into the picture
+            out = place(folder, "clips", name("talk", still.name, voice.name, "1080p", again), ".mp4")
+            fetch("flows/video", {"model_id": TALK, "image": inline(still), "audio": inline(voice), "resolution": "1080p"}, out)
+            tries.append((written(out, still), out))
+            if tries[-1][0] < WRITING:
+                return out
+            log.warning("a talking shot came back with writing in it: %.4f", tries[-1][0])
+        raise RuntimeError("the talking model wrote on the picture twice")  # a still with a slow zoom is better than nonsense words
     secs = 4 if shot["seconds"] <= 3.8 else 6 if shot["seconds"] <= 5.8 else 8
     prompt = (f"{shot['see']} {shot['camera']}. The movement starts at once and something clearly changes. {plan['style']}. Faces, clothes and room stay "
-              f"exactly as in the first frame. No writing or captions appear.")
+              f"exactly as in the first frame. No writing, logos or captions appear.")
     out = place(folder, "clips", name("move", still.name, prompt, secs), ".mp4")
     return fetch("flows/video", {"model_id": MOVE, "prompt": prompt, "aspect_ratio": plan["ratio"], "duration_secs": secs,
-                                 "resolution": "1080p", "generate_audio": False, "start_frame": inline(still)}, out)
+                                 "resolution": "1080p", "generate_audio": False, "negative_prompt": "text, letters, captions, subtitles, logos, watermark", "start_frame": inline(still)}, out)
 
 
 def sound(text: str, seconds: float, folder: Path, music: bool = False) -> Path:
@@ -342,6 +390,8 @@ def timeline(plan: dict, parts: dict) -> list[dict]:
             cut = min((b for _, b, _ in words_[1:]), key=lambda b: abs(b - dur * 0.45), default=None)
             cut = round(cut * edit.FPS) / edit.FPS if cut and 0.8 < cut < dur - 0.8 else None
             punches += bool(cut)
+        if s["kind"] == "screen" and p.get("clip") and dur > s["seconds"]:  # the voice took longer: slow the recording, so it still shows what was planned
+            s = {**s, "speed": round(max(s.get("speed", 1) * s["seconds"] / dur, 0.25), 3)}
         shots.append({**s, **p, "at": at, "dur": dur, "lead": lead, "cut": cut, "side": side(plan, s)})
         at += dur
     return shots
