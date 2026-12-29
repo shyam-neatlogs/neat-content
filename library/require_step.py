@@ -9,6 +9,9 @@ import sys
 READ_ONLY = {"ls", "cat", "head", "tail", "grep", "rg", "find", "wc", "file", "pwd", "echo", "sed",
              "awk", "sort", "uniq", "jq", "stat", "du", "tree", "which", "date", "mkdir", "true",
              "test", "[", "diff", "less", "cd", "cp", "mv", "rm", "touch", "chmod"}
+# Paths and names that hold secrets on the server or on a laptop running the bot.
+SECRET = re.compile(r"\.neatcontent-secrets|\.config/(secrets|gh)|\.ssh/|\.aws/|\.env\b|\.netrc|security\s+find-|"
+                    r"--show-token|auth token|\b[A-Z0-9_]*(TOKEN|API_KEY|PASSWORD|SECRET)[A-Z0-9_]*\b")
 MESSAGE = ('Run this through step so Slack can show it:\n'
            '  step --macro "<goal of the whole request>" --meso "<the step you are on>" '
            '--micro "<what this call does>" -- <command>\n'
@@ -48,10 +51,8 @@ def main():
     if data.get("tool_name") != "Bash":
         return 0
     command = (data.get("tool_input") or {}).get("command", "")
-    if any(s in command for s in (".neatcontent-secrets", "DEV_NEATLOGS_PASSWORD", "QAT_START_LINK", "qat-start-link",
-                                       ".config/gh", "GITHUB_TOKEN", "GH_TOKEN", "NEATLOGS_API_KEY", "auth token", "--show-token")) \
-            or re.search(r"(github_app|qat)_ed25519(?!\.pub)", command):
-        print("That holds a secret. Use dev-signin, qat-up or app-code instead; never read it.", file=sys.stderr)
+    if SECRET.search(command):
+        print("That holds a secret. Never read, print or forward it.", file=sys.stderr)
         return 2
     if allowed(command) or is_browser_look(command.strip()):
         return 0

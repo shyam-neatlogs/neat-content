@@ -1,9 +1,10 @@
-# Paste at https://api.slack.com/apps -> the app -> App Manifest (or Create New App -> From a manifest).
+# Create the app: https://api.slack.com/apps -> Create New App -> From a manifest -> pick the workspace -> paste this.
 # Then: Basic Information -> App-Level Tokens -> generate one with scope connections:write (xapp-...).
-# Install (or reinstall) to workspace -> Bot User OAuth Token (xoxb-...).
+# Install to workspace -> OAuth & Permissions -> Bot User OAuth Token (xoxb-...).
+# Save both in ~/.config/secrets/neat-content/slack.env (see README.md). Never paste them in chat.
 display_information:
-  name: neatcontent
-  description: Designs in Facet from a Slack mention or DM and replies with PNG or PDF.
+  name: neat-content
+  description: Writes posts, threads, blogs and scripts in your voice, from a Slack mention or DM.
   background_color: "#111114"
 features:
   app_home:
@@ -11,7 +12,7 @@ features:
     messages_tab_enabled: true
     messages_tab_read_only_enabled: false
   bot_user:
-    display_name: neatcontent
+    display_name: neat-content
     always_online: true
 oauth_config:
   scopes:

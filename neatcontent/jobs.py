@@ -1,4 +1,4 @@
-"""One design job: run Claude Code headless in the thread's folder, collect PNG/PDF.
+"""One content job: run Claude Code headless in the thread's folder, collect the files to post.
 
 Pure enough to test without Slack: `run_job` takes a `runner` that defaults to subprocess.
 """
@@ -13,16 +13,23 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
+ROOT = Path(__file__).resolve().parents[1]  # the repo on a laptop, /opt/neatcontent on the server
 HOME = Path(os.environ.get("NEATCONTENT_HOME", str(Path.home() / "neatcontent")))
-SKILL = Path(os.environ.get("NEATCONTENT_SKILL", "/opt/neatcontent/skill/neat-content/SKILL.md"))
+SKILL = Path(os.environ.get("NEATCONTENT_SKILL", str(ROOT / "skill" / "neat-content" / "SKILL.md")))
+PACK = Path(os.environ.get("NEATCONTENT_PACK", str(ROOT / "pack")))  # company facts, voice, platform rules
+HOOK = Path(os.environ.get("NEATCONTENT_HOOK", str(ROOT / "library" / "require_step.py")))
+BIN = Path(os.environ.get("NEATCONTENT_BIN", str(ROOT / "bin")))  # `step` and the other commands
 CLAUDE = os.environ.get("CLAUDE_CODE_BIN", "claude")
-SETTINGS = Path(os.environ.get("NEATCONTENT_SETTINGS", "/opt/neatcontent/claude-settings.json"))
+TOOLS = "Read,Write,Edit,Glob,Grep,Bash"
 TIMEOUT = int(os.environ.get("NEATCONTENT_TIMEOUT_SECONDS", "600"))
 MAX_TURNS = os.environ.get("NEATCONTENT_MAX_TURNS", "60")
 MODEL = os.environ.get("NEATCONTENT_MODEL", "")
 MAX_FILES = 10
 MAX_BYTES = 50 * 1024 * 1024
-KINDS = (".png", ".pdf")  # what goes to Slack: images or PDFs only, never the .facet file
+KINDS = (".md", ".txt", ".png", ".pdf", ".mp4")  # what goes to Slack; working files stay in ./work/
+# Names that mark a secret. Claude's own sign-in (ANTHROPIC_*, CLAUDE_*) is the only exception.
+SECRET_NAME = re.compile(r"TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIAL|API_KEY|PRIVATE_KEY|DATABASE_URL|_DSN$|QAT_START_LINK")
+KEEP_NAME = re.compile(r"^(ANTHROPIC_|CLAUDE_)")
 
 MENTION = re.compile(r"<@[A-Z0-9]+>")
 
@@ -33,6 +40,7 @@ class Job:
     thread: str  # thread_ts of the conversation (the mention's ts when it starts a thread)
     user: str
     text: str
+    user_name: str = ""  # what people call the requester; filled in by the listener
     ts: str = ""  # the mention itself, for the finish reaction
     team: str = ""  # Slack team id, for streaming in channels
     quiet: bool = False  # a reply in a followed thread, without a mention: may not be for us
@@ -86,41 +94,66 @@ def next_run(folder: Path) -> int:
 
 QUIET = ("This message did not mention you; it is a reply in a thread you are part of. If it is meant for "
          "you (a reply to your question, a number or name picking one of your options, feedback or a new ask "
-         "about the design), act on it. If it is people talking to each other and not to you, answer exactly "
+         "about the draft), act on it. If it is people talking to each other and not to you, answer exactly "
          "NOREPLY and nothing else, with no tool calls.\n\n")
 NOREPLY = "NOREPLY"
 
 
-def build_prompt(ask: str, run: int, context: str = "", quiet: bool = False) -> str:
+def build_prompt(ask: str, run: int, context: str = "", quiet: bool = False, requester: str = "",
+                 user: str = "") -> str:
     thread = (f"The Slack thread so far (oldest first; read it all, it is part of the request):\n\n{context}\n\n"
               if context else "")
+    who = (f"Asked by: {requester or user} (Slack ID {user}). Write for this person, in their voice when "
+           f"one is set up for them, otherwise in the company voice.\n\n" if user or requester else "")
     return (
-        thread + f"The request to act on now:\n\n{ask}\n\n" + (QUIET if quiet else "") +
+        thread + f"The request to act on now:\n\n{ask}\n\n" + who + (QUIET if quiet else "") +
         "First decide what this message needs. If it is a greeting, a question or chat, just answer it "
-        "briefly and naturally, like a teammate in Slack: no design, no files, no tool calls needed. "
-        f"If it asks for a design (or a change to one), design it in Facet and save the finished PNGs and any PDF "
-        f"into ./out/{run}/ (only those are posted to Slack). "
-        "Earlier rounds of this thread, if any, are in ./out/<n>/ and ./work/ (edit ./work/design.facet). "
-        "Your final message is posted in the thread as Markdown: for a design, one or two plain sentences on "
-        "what you made and what you assumed. When you offer options (reply.json), your message is one short "
-        "line, because people see each option as a numbered image: never list or describe the options again. "
-        "Everything people see (the reply and the three intents) speaks about the design only: never "
-        "mention Facet, tools, files, paths, commands, skills, kits or warnings."
+        "briefly and naturally, like a teammate in Slack: no files, no tool calls needed. "
+        "If it asks for a post, a thread, a blog, a script or a change to one, write it as your skill says. "
+        "A short piece goes in your final message, each post in its own code block so it can be copied as is. "
+        f"A long piece (a blog, a script, a set of posts) is saved as Markdown into ./out/{run}/ "
+        "(the files there are posted to Slack) with a two-line summary in your message. "
+        "Earlier rounds of this thread, if any, are in ./out/<n>/ and ./work/. "
+        "Your final message is posted in the thread as Markdown. When you offer options (reply.json), your "
+        "message is one short line, because people see the options as buttons. "
+        "Everything people see (the reply and the three intents) speaks about the writing only: never "
+        "mention tools, files, paths, commands, skills or warnings."
     )
 
 
-def command(prompt: str, session: str | None) -> list[str]:
+def settings(folder: Path) -> dict:
+    """What this one run may do: read (the file tools are confined to the folder and --add-dir),
+    write only inside the thread's folder, and run shell commands only through the step hook, sandboxed."""
+    return {
+        "hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [
+            {"type": "command", "command": f"python3 {HOOK}"}]}]},
+        "permissions": {"allow": ["Read", "Glob", "Grep", f"Edit(/{folder}/**)", f"Write(/{folder}/**)", "Bash"]},
+        "sandbox": {"enabled": True},
+    }
+
+
+def command(prompt: str, session: str | None, folder: Path, extra_dirs: tuple = ()) -> list[str]:
     cmd = [CLAUDE, "-p", prompt, "--output-format", "json",
-           "--permission-mode", "bypassPermissions", "--max-turns", MAX_TURNS]
-    if SETTINGS.exists():
-        cmd += ["--settings", str(SETTINGS)]
+           "--restricted", "--tools", TOOLS, "--strict-mcp-config", "--permission-mode", "dontAsk",
+           "--max-turns", MAX_TURNS, "--settings", json.dumps(settings(folder))]
     if SKILL.exists():
         cmd += ["--append-system-prompt", SKILL.read_text()]
     if MODEL:
         cmd += ["--model", MODEL]
     if session:
         cmd += ["--resume", session]
+    cmd += ["--add-dir", str(PACK), *[str(d) for d in extra_dirs]]  # last: it takes several values
     return cmd
+
+
+def agent_env(job: Job, ask: str, progress: Path | None) -> dict:
+    """The environment Claude runs in: ours, minus anything that looks like a secret."""
+    env = {k: v for k, v in os.environ.items() if KEEP_NAME.match(k) or not SECRET_NAME.search(k)}
+    env.update(NEATCONTENT_CHANNEL=job.channel, NEATCONTENT_THREAD=job.thread, NEATCONTENT_USER=job.user,
+               NEATCONTENT_ASK=ask[:500], PATH=str(BIN) + os.pathsep + env.get("PATH", ""))
+    if progress:
+        env["NEATCONTENT_PROGRESS"] = str(progress)
+    return env
 
 
 def collect(folder: Path) -> list[Path]:
@@ -142,7 +175,7 @@ def run_job(job: Job, home: Path = HOME, runner=subprocess.run, context: str = "
     run = next_run(folder)
     out = folder / "out" / str(run)
     out.mkdir(parents=True)
-    key = f"{job.channel}:{job.thread}"
+    key = f"{job.channel}:{job.thread}:{job.user}"  # one session per thread and person: voices never mix
     session = load_sessions(home).get(key)
     ask = clean_ask(job.text)
     started = time.monotonic()
@@ -150,17 +183,11 @@ def run_job(job: Job, home: Path = HOME, runner=subprocess.run, context: str = "
     result = Result(ok=False, reply="", out_dir=out)
     try:
         if not ask:
-            result.reply = "Tell me what to draw after the mention, for example: draw a 2x2 of button states."
+            result.reply = "Tell me what to write after the mention, for example: write an X post about replay."
             return result
-        env = {**os.environ, "NEATCONTENT_CHANNEL": job.channel, "NEATCONTENT_THREAD": job.thread,
-               "NEATCONTENT_ASK": ask[:500]}
-        if progress:
-            env["NEATCONTENT_PROGRESS"] = str(progress)
-        for secret in ("DEV_NEATLOGS_PASSWORD", "QAT_START_LINK", "SLACK_BOT_TOKEN", "SLACK_APP_TOKEN",
-                       "GITHUB_TOKEN", "GH_TOKEN", "NEATLOGS_API_KEY"):
-            env.pop(secret, None)  # Claude never needs these
-        proc = runner(command(build_prompt(ask, run, context, job.quiet), session), cwd=folder, capture_output=True,
-                      text=True, timeout=TIMEOUT, stdin=subprocess.DEVNULL, env=env)
+        prompt = build_prompt(ask, run, context, job.quiet, job.user_name, job.user)
+        proc = runner(command(prompt, session, folder), cwd=folder, capture_output=True, text=True,
+                      timeout=TIMEOUT, stdin=subprocess.DEVNULL, env=agent_env(job, ask, progress))
         data = parse(proc.stdout)
         result.debug = {"exit_code": proc.returncode, "run": run, "folder": str(folder), "resumed": bool(session),
                         "stderr_tail": (proc.stderr or "")[-3000:], "timeout_s": TIMEOUT, "max_turns": MAX_TURNS,
@@ -183,7 +210,7 @@ def run_job(job: Job, home: Path = HOME, runner=subprocess.run, context: str = "
     except subprocess.TimeoutExpired as exc:
         result.debug = {"timed_out": True, "timeout_s": TIMEOUT, "run": run, "folder": str(folder),
                         "stderr_tail": str(exc.stderr or "")[-3000:]}
-        result.reply = f"The design run took longer than {TIMEOUT // 60} minutes and was stopped."
+        result.reply = f"That run took longer than {TIMEOUT // 60} minutes and was stopped."
         result.files = collect(out)
         return result
     finally:

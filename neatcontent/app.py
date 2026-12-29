@@ -1,5 +1,5 @@
 """Slack Socket Mode listener: a mention (channel, private channel, group DM) or a DM -> queued
-design job with the whole thread as context -> thread reply with PNG/PDF.
+content job with the whole thread as context -> thread reply with the draft and any files.
 
 Env (set on the instance, never printed): SLACK_BOT_TOKEN, SLACK_APP_TOKEN,
 NEATCONTENT_ALLOWED_USERS: unset, empty or "*" means anyone in the workspace; otherwise
@@ -23,11 +23,11 @@ from . import choices, jobs, progress, slackui
 log = logging.getLogger("neatcontent")
 
 QUEUED = "Queued. {n} ahead of this one."
-NOT_ALLOWED = "Sorry, I only take design requests from approved people for now."
+NOT_ALLOWED = "Sorry, I only take requests from approved people for now."
 
 MAX_INPUT_FILES = 8
 MAX_INPUT_BYTES = 20 * 1024 * 1024
-INPUT_KINDS = ("image/", "application/pdf")
+INPUT_KINDS = ("image/", "application/pdf", "text/")
 MAX_CONTEXT_CHARS = 30000
 
 
@@ -130,8 +130,8 @@ class Bot:
 
     def on_message(self, event: dict) -> None:
         """A DM is a request without a mention; so is a reply in a thread the bot is part of."""
-        if event.get("subtype") or event.get("bot_id"):
-            return
+        if event.get("subtype") not in (None, "file_share") or event.get("bot_id"):
+            return  # edits, joins and bot posts are not requests; a message with a file is
         if event.get("channel_type") == "im":
             self.on_mention(event)
             return
@@ -228,24 +228,25 @@ class Bot:
         job = self.queue.get()
         self.busy = True
         started = time.monotonic()
-        path = jobs.thread_dir(job, self.home) / "progress" / f"{jobs.safe(job.ts or job.thread)}.jsonl"
-        path.parent.mkdir(parents=True, exist_ok=True)
-        ui = slackui.ThreadUI(self.client, job, self.team or job.team)
-        if not job.quiet:
-            ui.status()
         done = threading.Event()
+        try:  # everything after the job is taken is inside: one bad job must never stop the worker
+            job.user_name = job.user_name or self.name_of(job.user)
+            path = jobs.thread_dir(job, self.home) / "progress" / f"{jobs.safe(job.ts or job.thread)}.jsonl"
+            path.parent.mkdir(parents=True, exist_ok=True)
+            ui = slackui.ThreadUI(self.client, job, self.team or job.team)
+            if not job.quiet:
+                ui.status()
 
-        def watch():
-            seen = -1
-            while not done.wait(1.5):
-                size = path.stat().st_size if path.exists() else 0
-                if size != seen:
-                    seen = size
-                    ui.progress(progress.read(path), time.monotonic() - started)
+            def watch():
+                seen = -1
+                while not done.wait(1.5):
+                    size = path.stat().st_size if path.exists() else 0
+                    if size != seen:
+                        seen = size
+                        ui.progress(progress.read(path), time.monotonic() - started)
 
-        watcher = threading.Thread(target=watch, daemon=True)
-        watcher.start()
-        try:
+            watcher = threading.Thread(target=watch, daemon=True)
+            watcher.start()
             kwargs = {"runner": self.runner} if self.runner else {}
             result = jobs.run_job(job, self.home, context=self.context(job), progress=path, **kwargs)
             done.set()
@@ -259,8 +260,11 @@ class Bot:
             return result
         except Exception as error:
             log.exception("job failed")
-            self.client.chat_postMessage(channel=job.channel, thread_ts=job.thread,
-                                         text="Something broke on my side. Try again in a minute.")
+            try:
+                self.client.chat_postMessage(channel=job.channel, thread_ts=job.thread,
+                                             text="Something broke on my side. Try again in a minute.")
+            except Exception:
+                log.exception("could not report the failure")
             return jobs.Result(ok=False, reply=type(error).__name__)
         finally:
             done.set()
@@ -343,9 +347,13 @@ class Bot:
         with open(self.home / "feedback.jsonl", "a") as fh:
             fh.write(__import__("json").dumps(entry) + "\n")
 
-    def worker(self) -> None:
+    def worker(self, pause: float = 2.0) -> None:
         while True:
-            self.work_one()
+            try:
+                self.work_one()
+            except Exception:  # work_one reports its own failures; this is the last line of defence
+                log.exception("worker error")
+                time.sleep(pause)
 
 
 def main() -> None:

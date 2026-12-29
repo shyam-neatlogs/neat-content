@@ -1,17 +1,35 @@
-# neatcontent: the code as built
+# neat-content bot
 
-This folder is the working neatcontent as it runs today. It is a copy for reading, not a package you can deploy.
-- How to stand it up: `../docs/03-make-your-own-bot.md` and `../docs/04-agent37.md`.
-- What each file does: `../docs/02-code-map.md`.
+A Slack bot that writes posts, threads, blogs and scripts in the voice of the person who asked.
+Built the same way as designbot: a Slack Socket Mode listener that runs headless Claude Code once per request.
 
-Tests use a fake Slack and a fake Claude, so they run anywhere with Python 3.11+:
+## Run it on a laptop
 
-```sh
-python3 -B -m unittest discover -s tests -q
-```
+1. Create the Slack app from `slack-app-manifest.yaml` (the steps are at the top of that file).
+2. Save the tokens in a private file:
 
-Placeholders in angle brackets (`<your-qat-host>`, `<your Agent37 keychain item>`, `<path to …>`) stand for local values that were removed from this copy.
+       mkdir -p ~/.config/secrets/neat-content && chmod 700 ~/.config/secrets/neat-content
+       printf 'SLACK_BOT_TOKEN=\nSLACK_APP_TOKEN=\nNEATCONTENT_ALLOWED_USERS=\n' > ~/.config/secrets/neat-content/slack.env
+       chmod 600 ~/.config/secrets/neat-content/slack.env
 
-These are not included:
-- the design tool's binary and the skills the image bundles (`context.py` stages them at build time);
-- build outputs.
+   Open the file in an editor and fill in the three values. `NEATCONTENT_ALLOWED_USERS` is a comma-separated
+   list of Slack user IDs.
+3. `python3.12 -m venv .venv && .venv/bin/pip install -r requirements.txt`
+4. `scripts/run-local.sh`
+
+State (threads, sessions, personas, logs) lives in `~/neat-content/data`.
+
+## What a run may do
+
+Each request runs `claude -p` in the thread's own folder with `--restricted`, no connectors or plugins,
+writes limited to that folder, and shell commands sandboxed and allowed only through `step`.
+Secrets are removed from its environment.
+
+## Tests
+
+    .venv/bin/python -B -m unittest discover -s tests -t . -q
+
+## Not adapted yet
+
+`Dockerfile`, `context.py`, `agent37.py` and `boot/` are the designbot deploy files with names changed.
+They still refer to design-tool parts and are reworked when the bot moves to its server.

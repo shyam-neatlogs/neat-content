@@ -167,7 +167,7 @@ class BotTests(unittest.TestCase):
         slack = FakeSlack()
         bot = app.Bot(slack, self.home, fake_claude())
         bot.on_mention({**EVENT, "text": "<@UBOT>"})
-        self.assertIn("Tell me what to draw", bot.work_one().reply)
+        self.assertIn("Tell me what to write", bot.work_one().reply)
 
     def test_thread_dir_is_safe(self):
         job = jobs.Job(channel="../C1", thread="1/2", user="U1", text="x")

@@ -32,6 +32,17 @@ class StepTests(unittest.TestCase):
         self.assertEqual(hook("ls && python3 work/make.py")[0], 2)
         self.assertEqual(hook("FOO=1 python3 x.py")[0], 2)
 
+    def test_hook_refuses_secrets_even_through_step(self):
+        for command in ("cat ~/.config/secrets/neat-content/slack.env", "cat ~/.ssh/id_ed25519",
+                        'step --macro a --meso b --micro c -- sh -c "echo $SLACK_BOT_TOKEN"',
+                        "grep KEY .env", "security find-generic-password -s x -w"):
+            self.assertEqual(hook(command)[0], 2, command)
+
+    def test_hook_lets_ordinary_words_through(self):
+        ok = 'step --macro "Write a post about token costs and secret sauce" --meso "Draft" --micro "Check the password reset copy" -- lint out/1/post.md'
+        self.assertEqual(hook(ok)[0], 0)
+        self.assertEqual(hook("cat pack/environment.md")[0], 0)
+
     def test_step_needs_all_three_intents(self):
         with self.assertRaises(SystemExit):
             step.parse(["--macro", "a", "--meso", "b", "--", "true"])
