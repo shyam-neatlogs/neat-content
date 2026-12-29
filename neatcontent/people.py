@@ -49,7 +49,7 @@ def new_key(home: Path, name: str, slack: str) -> str:
     return next(k for k in [base] + [base + c for c in "bcdefghijklmnopqrstuvwxyz"] if k not in taken)
 
 
-def add(home: Path, key: str, name: str, slack: str, looks: str) -> None:
+def add(home: Path, key: str, name: str, slack: str, looks: str, sheet: str = "") -> None:
     """Called only after that person pressed the button themself."""
     with LOCK:
         path = folder(home) / "people.json"
@@ -58,6 +58,8 @@ def add(home: Path, key: str, name: str, slack: str, looks: str) -> None:
         except FileNotFoundError:
             doc = {}
         doc[key] = {"name": name, "slack": slack, "looks": looks, "agreed": "pressed Use it in Slack"}
+        if sheet:
+            doc[key]["sheet"] = sheet
         path.parent.mkdir(parents=True, exist_ok=True)
         part = path.with_suffix(".part")
         part.write_text(json.dumps(doc, indent=1))

@@ -22,6 +22,7 @@ import wave
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
+from . import direction
 from .kept import key as name_of
 
 log = logging.getLogger("neatcontent.edit")
@@ -90,7 +91,12 @@ def groups(words: list, most: int = 3) -> list[list]:
     for i, w in enumerate(words):
         cur.append(w)
         pause = i + 1 < len(words) and words[i + 1][1] - w[2] > 0.3
-        if pause or i + 1 == len(words) or re.search(r"[.?!,\u2026]$", w[0]):
+        brief = len(cur) == 1 and w[2] - w[1] < .8 and i + 1 < len(words)
+        if pause or i + 1 == len(words) or not brief and re.search(r"[.?!,\u2026]$", w[0]):
+            if out and len(cur) == 1 and len(out[-1]) < most and cur[0][1] - out[-1][-1][2] <= .3:
+                out[-1].extend(cur)
+                cur = []
+                continue
             parts = -(-len(cur) // most)  # even parts: never one word left alone on the screen
             out += [cur[len(cur) * k // parts:len(cur) * (k + 1) // parts] for k in range(parts)]
             cur = []
@@ -122,6 +128,24 @@ STYLE = """
 #root{position:relative;overflow:hidden;background:#000;font-family:Sans;letter-spacing:-.02em;color:#fff}
 .full{position:absolute;inset:0;width:100%;height:100%}.stage{position:absolute;inset:0;overflow:hidden}
 video.full,img.full{object-fit:cover}
+.brief{background:#0e1116;color:#f7f7f4;position:absolute;inset:0}
+.byline{display:flex;align-items:center;gap:22px;position:absolute;left:6%;right:6%;top:6%;font-size:44px;font-weight:650}
+.byline b{border-radius:50%;width:102px;height:102px;background:#263039;display:grid;place-items:center;overflow:hidden}
+.byline img{width:100%;height:100%;object-fit:cover}
+.byline small{margin-left:auto;color:#bfc4cb;font-weight:500;font-size:36px}
+.copy{position:absolute;left:6%;top:47%;transform:translateY(-50%);font-weight:650;letter-spacing:-.045em;line-height:1.05}
+.copy small{display:block;letter-spacing:.02em;font-size:36px;font-weight:550;color:#72d9b0;margin-bottom:24px}
+.window{position:absolute;overflow:hidden;border-radius:22px;background:#191e24}
+.window .page{box-shadow:none}.window .spot{box-shadow:0 0 0 3px #66d8ac,0 0 0 4000px rgba(8,12,26,.28)}
+.markers{position:absolute;display:flex;justify-content:space-around;align-items:center;height:280px}
+.markers:before{position:absolute;content:"";height:4px;background:#4d535a;left:0;right:0;top:50%}
+.markers div{flex:1;position:relative;display:flex;flex-direction:column;align-items:center;gap:22px}
+.markers b{font-size:78px;line-height:80px;letter-spacing:-.05em}
+.markers i{height:24px;width:24px;border-radius:50%;background:currentColor}
+.markers small{font-size:40px;height:80px;color:#e1e5e9}
+.markers div:last-child{color:#72d9b0}
+.rule{height:2px;background:#292f36;position:absolute;left:6%;right:6%;bottom:22%}
+.cap.calm span{overflow-wrap:anywhere;max-width:94%}
 .desk{position:absolute;inset:0;background:radial-gradient(120% 90% at 28% 12%,#2a3140 0%,#141820 48%,#0a0c10 100%);perspective:2600px;overflow:hidden}
 .page{position:absolute;overflow:hidden;background:#fff;box-shadow:0 60px 140px rgba(0,0,0,.6),0 0 0 1px rgba(255,255,255,.12);transform-origin:0 0}
 .page>img,.page>video{position:absolute;left:0;top:0;width:100%;height:100%;object-fit:cover;object-position:top}
@@ -159,6 +183,11 @@ S.forEach((s,i)=>{
   if(s.leaves==='dip') tl.fromTo('#dip',{opacity:0},{opacity:1,duration:.3,ease:'power2.in',immediateRender:false},end-.3);
   if(s.punch) tl.set('#in'+i,{scale:1+.24*s.zoom},s.at+s.punch);
   if(s.still) tl.fromTo('#in'+i,{scale:1.02},{scale:1.02+.08*s.zoom,duration:s.dur,ease:'none'},s.at);
+  if(s.brief){
+    tl.fromTo(m+' .copy',{opacity:.25,y:18},{opacity:1,y:0,duration:.32,ease:'power2.out'},s.at);
+    if(s.markers) tl.fromTo(m+' .markers div',{opacity:0,y:20},{opacity:1,y:0,duration:.32,stagger:.12,ease:'power2.out'},s.at+.08);
+    else if(!s.hold) tl.fromTo(m+' .window',{scale:.96,opacity:.4},{scale:1,opacity:1,duration:.38,ease:'power2.out'},s.at);
+  }
   if(s.page){
     const p='#p'+i; let prev=s.page.rest;
     if(s.page.flat) tl.set(p,{x:prev.x,y:prev.y,scale:prev.z,rotationX:0,rotationY:0},s.at);
@@ -170,7 +199,7 @@ S.forEach((s,i)=>{
       if(!k) tl.set(sp,s.page.spot?{left:s.page.spot[0],top:s.page.spot[1],width:s.page.spot[2],height:s.page.spot[3],opacity:1}:at,s.at);
       if(k||s.page.spot) tl.to(sp,Object.assign({duration:l.move,ease:'power3.inOut'},at),l.t); else tl.to(sp,{opacity:1,duration:.35,ease:'power2.out'},l.t+l.move*.45);
     });
-    if(!s.page.looks.length) tl.to(p,{scale:prev.z*1.07,x:prev.x-s.page.w*.035,rotationY:-2,duration:Math.max(s.dur-.7,.1),ease:'none'},s.at+.7);
+    if(!s.brief&&!s.page.looks.length) tl.to(p,{scale:prev.z*1.07,x:prev.x-s.page.w*.035,rotationY:-2,duration:Math.max(s.dur-.7,.1),ease:'none'},s.at+.7);
     const c=s.page.cursor;
     if(c){ tl.set('#c'+i,{x:c.x0,y:c.y0,scale:c.size},s.at);
       tl.to('#c'+i,{x:c.x,y:c.y,duration:c.move,ease:'power3.inOut'},c.t);
@@ -210,6 +239,62 @@ def space_in(ink: list[bool], tall: int) -> float:
         if (apart := i * (len(gaps) - i) * (big - small) ** 2) > best and big > small * 1.7:
             best, border = apart, (gaps[i - 1] + gaps[i]) / 2
     return max(border, 1.5)
+
+
+def panel(shot: dict, w: int, h: int, at: float) -> dict:
+    """Reserve a fixed rectangle for evidence. Never put a badge or caption on the UI."""
+    tall = h > w
+    annotated = bool(shot.get("headline") or shot.get("label"))
+    left, top = (.06, .38 if annotated else .19) if tall else (.52 if annotated else .06, .21)
+    width, height = round(w * (.88 if tall or not annotated else .42)), round(h * (.735 - top))
+    pw, ph = shot["size"]
+    looks = shot.get("look") or [[0, 0, 1, 1]]
+    if len(looks) == 1:
+        _, _, bw, bh = looks[0]
+        scale = min(width / (pw * bw), height / (ph * bh))
+        new_w, new_h = max(1, round(pw * bw * scale)), max(1, round(ph * bh * scale))
+        left += (width - new_w) / (2 * w)
+        top += (height - new_h) / (2 * h)
+        width, height = new_w, new_h
+    views = []
+    for x, y, bw, bh in looks:
+        z = min(width / (pw * bw), height / (ph * bh)) * (.92 if len(looks) > 1 else 1)
+        views.append(dict(z=z, x=width / 2 - pw * (x + bw / 2) * z, y=height / 2 - ph * (y + bh / 2) * z,
+                          box=[x * pw, y * ph, bw * pw, bh * ph]))
+    first = views[0]
+    steps = [dict(v, t=snap(at + i * shot["dur"] / len(views)), move=.38) for i, v in enumerate(views)]
+    return dict(w=pw, h=ph, rest=first, flat=True, spot=first["box"], looks=steps if len(views) > 1 else [], height=height,
+                cursor=None, window=f"left:{left*100}%;top:{top*100}%;width:{width}px;height:{height}px")
+
+
+def layout(plan: dict, shot: dict, page: dict, inner: str, w: int, files: dict, i: int) -> str:
+    tall = w == 1080
+    name, badge, portrait = "", "", ""
+    if plan["presentation"] == "badges" and shot["who"]:
+        name = esc(shot["who"][:24])
+        badge = esc(shot["who"][:1].upper())
+        if path := shot.get("badge"):
+            files[f"assets/badge{i}.jpg"] = path
+            badge = f'<img src="assets/badge{i}.jpg">'
+            if shot.get("portrait"):
+                portrait = f'<img src="assets/badge{i}.jpg" style="width:100%;height:100%;object-fit:cover">'
+        badge = f'<b>{badge}</b>' if not portrait else ""
+    rows, size = fit(shot["headline"], w * (.86 if tall else .41), 96 if tall else 114, 1, 2 if tall else 3) if shot["headline"] else ([], 0)
+    label = esc(shot["label"])
+    copy = "<br>".join(esc(row) for row in rows)
+    window = page["window"]
+    if portrait:
+        inner = portrait
+        window = ("left:26%;top:40%;" if tall else "left:59%;top:22%;") + "width:518px;height:518px;border-radius:50%"
+    inset = f'<div class="window" style="{window}">{inner}</div>'
+    if shot.get("milestones"):
+        cells = "".join(f'<div><b>{m["value"]}</b><i></i><small>{esc(m["label"])}</small></div>' for m in shot["milestones"])
+        position = "left:6%;top:47%;width:88%" if tall else "left:51%;top:34%;width:43%"
+        inset = f'<div class="markers" style="{position}">{cells}</div>'
+    return (f'<div class="brief"><div class="byline">{badge}{name}<small>neatlogs</small></div>'
+            f'<div class="copy" style="font-size:{size}px;top:{27 if tall else 47}%;width:{87 if tall else 42}%">'
+            f'<small>{label}</small>{copy}</div>{inset}'
+            '<div class="rule"></div></div>')
 
 
 def whole_words(screen: Path, look: list[list[float]]) -> list[list[float]]:
@@ -316,6 +401,7 @@ def compose(plan: dict, shots: list[dict], take=lambda of: 0) -> tuple[list[dict
     w, h = (1080, 1920) if plan["ratio"] == "9:16" else (1920, 1080)
     out, cues, met = [], [], set()
     roles = {c["name"]: c for c in plan["cast"]}
+    editorial = direction.editorial(plan)
     first = plan["cast"][0]["name"] if plan["cast"] else ""
     captions = plan.get("captions") or {}
     for i, s in enumerate(shots):
@@ -328,7 +414,10 @@ def compose(plan: dict, shots: list[dict], take=lambda of: 0) -> tuple[list[dict
             met.add(s["who"])
         s["enter"] = s.get("enter", "cut") if i else "cut"
         s["leaves"] = shots[i + 1].get("enter", "cut") if i + 1 < len(shots) else ""  # how we go out is part of this shot, so it can be drawn alone
-        if s["kind"] == "screen":  # the same page as in the shot before: the camera goes on from where it was
+        if editorial and s["kind"] == "screen":
+            s["hold"] = bool(q and q.get("file") == s["file"] and q.get("look") == s["look"] and
+                             not (q.get("portrait") or s.get("portrait") or q.get("milestones") or s.get("milestones")))
+        if s["kind"] == "screen" and not editorial:  # the same page as in the shot before: the camera goes on from where it was
             same = q.get("kind") == "screen" and q["file"] == s["file"] and q["camera_at"]
             s["before"] = {n: same[n] for n in ("z", "x", "y", "box")} if same else None
             looks_ = page_of({**s, "dur": snap(s["dur"])}, w, h, 0, s["before"])["looks"]
@@ -343,12 +432,15 @@ def compose(plan: dict, shots: list[dict], take=lambda of: 0) -> tuple[list[dict
         for s in part:
             source = s.get("clip") or s.get("still")
             one = {k: s.get(k) for k in LOOKS} | ({"snug": True} if s.get("snug") else {}) | {"title": s["title"], "source": [Path(source).name, Path(source).stat().st_size if Path(source).is_file() else 0] if source else []}
+            if editorial:
+                one.update(milestones=s.get("milestones"), hold=s.get("hold"), presentation=plan["presentation"], label=s.get("label"), headline=s.get("headline"),
+                           badge=Path(s["badge"]).name if s.get("badge") else "", portrait=s.get("portrait"))
             spec.append(one | {"take": take(name_of(one))})
-        out.append({"key": name_of(spec, plan["ratio"], captions, run[0] == 0, run[-1] == len(shots) - 1, [s["cursor"] == first for s in part if s.get("cursor")]),
+        out.append({"key": name_of(*(["editorial-v1"] if editorial else []), spec, plan["ratio"], captions, run[0] == 0, run[-1] == len(shots) - 1, [s["cursor"] == first for s in part if s.get("cursor")]),
                     "shots": [s["n"] for s in part], "specs": [name_of({k: v for k, v in one.items() if k != "take"}) for one in spec],
                     "at": base, "dur": snap(sum(s["dur"] for s in part)), "body": body, "data": data, "media": media, "w": w, "h": h, "title": plan["title"]})
         cues += [(name, base + at) for name, at in heard]
-    return out, sorted(cues, key=lambda c: c[1])
+    return out, [] if editorial else sorted(cues, key=lambda c: c[1])
 
 
 def scene(plan: dict, shots: list[dict], base: float, w: int, h: int, opens: bool, closes: bool, first: str) -> tuple[list, list, dict, list]:
@@ -375,7 +467,7 @@ def scene(plan: dict, shots: list[dict], base: float, w: int, h: int, opens: boo
         if s.get("music") == "off" and i and shots[i - 1].get("music") != "off":
             cues.append(("riser", at))
         if kind == "screen":
-            d["page"] = p = page_of({**s, "dur": dur}, w, h, at, s.get("before"))
+            d["page"] = p = panel(s, w, h, at) if direction.editorial(plan) else page_of({**s, "dur": dur}, w, h, at, s.get("before"))
             src = media(s["still"] if not s.get("clip") else s["clip"], i)
             film = src.endswith((".mp4", ".mov", ".webm"))
             inner = (f'<video id="v{i}" muted playsinline src="{src}" {span} data-media-start="{s.get("from_second", 0)}" data-playback-rate="{s.get("speed", 1)}" data-track-index="0"></video>'
@@ -387,7 +479,14 @@ def scene(plan: dict, shots: list[dict], base: float, w: int, h: int, opens: boo
                 hand = f'<div class="cursor" id="c{i}">{CURSOR}<b style="background:{tint}">{esc(s["cursor"])}</b></div>'
                 if p["cursor"]["click"]:
                     cues.append(("click", p["cursor"]["click"]))
-            whole = f'<div class="desk"><div class="page" id="p{i}" style="width:{p["w"]}px;height:{p["h"]}px;border-radius:16px">{inner}{marks}{hand}</div></div>'
+            layer = f'<div class="page" id="p{i}" style="width:{p["w"]}px;height:{p["h"]}px;border-radius:16px">{inner}{marks}{hand}</div>'
+            if direction.editorial(plan):
+                d.update(brief=True, hold=s.get("hold"), markers=bool(s.get("milestones")))
+                if s.get("milestones") or s.get("portrait") and s.get("badge"):
+                    d.pop("page")
+                whole = layout(plan, s, p, layer, w, files, i)
+            else:
+                whole = f'<div class="desk">{layer}</div>'
             d["hide"] = film  # a recording times itself inside an untimed desk, which the timeline shows and hides
             body.append(f'<div class="stage" id="m{i}">{whole}</div>' if film else clip(whole))
         elif kind == "card" and s.get("score"):
@@ -439,7 +538,13 @@ def scene(plan: dict, shots: list[dict], base: float, w: int, h: int, opens: boo
             body.append(f'<div class="clip name" id="n{i}" data-start="{at}" data-duration="{d["name"]}" data-track-index="3" style="left:5%;bottom:{low}%;z-index:4"><div>'
                         f'<strong style="font-size:{int(62 * k)}px">{esc(s["who"])}</strong><em style="font-size:{int(32 * k)}px">{esc(s["title"])}</em></div></div>')
         data.append(d)
-        said = groups(s.get("words") or [], 3 if tall else 6) if captions.get("show", True) else []
+        words = s.get("words") or []
+        calm = direction.editorial(plan)  # a film led by screens is read: longer phrases, always on a pill, under the proof
+        said = groups(words, (5 if tall else 7) if calm else (3 if tall else 6)) if captions.get("show", True) else []
+        if kind in ("card", "end") and s["line"].casefold() == s["text"].casefold():
+            said = []
+        if calm and said and len(words) <= 7 and len(s["line"]) <= 42 and dur <= 4.5:
+            said = [words]
         for q, g in enumerate(said):
             begin = max(at + s["lead"] + g[0][1], at)
             stop = at + s["lead"] + (said[q + 1][0][1] if q + 1 < len(said) else g[-1][2] + 0.25)
@@ -447,10 +552,15 @@ def scene(plan: dict, shots: list[dict], base: float, w: int, h: int, opens: boo
             if stop - begin < 0.08:
                 continue
             text = " ".join(x[0] for x in g)
-            most = (68 if tall else 56) * k * captions.get("size", 1)
-            size = min(int(most), fit(text, w * 0.86, most, 30 * k)[1])
-            body.append(f'<div class="clip cap {"pill" if kind == "screen" else "soft"}" id="q{i}-{q}" data-start="{begin:.3f}" data-duration="{stop - begin:.3f}" data-track-index="1" '
-                        f'style="bottom:{int((66 if not tall else 520) * k)}px;font-size:{size}px;z-index:5"><span>{esc(text)}</span></div>')
+            if calm:
+                rows, size = fit(text, w * .84, (68 if tall else 72) * k * captions.get("size", 1), 28 * k, 2)
+                look, shown, low = "pill calm", "<br>".join(esc(row) for row in rows), 248 if tall else 42
+            else:
+                most = (68 if tall else 56) * k * captions.get("size", 1)
+                size = min(int(most), fit(text, w * 0.86, most, 30 * k)[1])
+                look, shown, low = "pill" if kind == "screen" else "soft", esc(text), 520 if tall else 66
+            body.append(f'<div class="clip cap {look}" id="q{i}-{q}" data-start="{begin:.3f}" data-duration="{stop - begin:.3f}" data-track-index="1" '
+                        f'style="bottom:{int(low * k)}px;font-size:{size}px;z-index:5"><span>{shown}</span></div>')
     return body, data, files, cues
 
 

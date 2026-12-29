@@ -110,6 +110,45 @@ you decide. For a plain wish you do not need them.
 - `16:9` for LinkedIn, YouTube, X and the site, `9:16` for reels and shorts.
 - `needs`: only what you cannot plan without. Most plans need nothing. Never ask what the thread already answers.
 
+## A film led by screens
+The film above, with people and a story, is what you make unless they ask for something else. Use this second kind when they ask for a product
+walkthrough, a lesson, an event recap, a film with speaker badges or without drawn people, or when they want proof on the screen more than a story.
+A request for captions only does not decide the kind: a story film can be silent too, with `"audio": "captions"` and nothing else from here.
+
+Only this kind has a brief at the top of the file:
+- `format`: `product`, `lesson`, `event` or `team` (two colleagues who see one result differently).
+- `presentation`: `screens`, or `badges` (the speaker's avatar or first letter beside the screen). `format` `team` is usually `badges`.
+- `audience`: who watches it and where, in a few words. `script_mode`: `exact` when they gave you the lines, `rewrite` when you write them.
+- `audio`: `voice`, or `captions` for a silent film: same cast and lines, the editor times the words, no voices, music or sounds.
+
+How it is told:
+1. Start on the consequence. In the first two lines we see what went wrong. No logo, no greeting.
+2. Only `screen`, `card` and `end` shots, all with a straight `cut`. No `talk`, no `action`, no `cursor`. `music` stays empty unless they ask for it.
+3. Every screen has a short `label` ("10 hidden cases") and a `headline` with one point ("0 to 6 passed", under 24 characters is best). The proof
+   sits beside them, so give one tight `look` with a little air around it, or two when the camera should move. Keep the same `look` when the
+   speaker changes and the proof does not. Leave `text` out: the headline does its job.
+4. Two or three real values from one still screen can be drawn as a line: `"milestones": [{"label": "Request", "value": 46}, {"label": "Member", "value": 60}]`,
+   whole numbers in the same unit, labels up to 10 characters. It takes the place of the screen in that shot, so show the screen itself in another one.
+5. One speaker and one point a line, and 3 to 5 seconds for every proof. The last line is honest: what still fails is said.
+6. With badges, one closing still may set `"portrait": true` to show the speaker large. Never on the only shot that proves something.
+7. Every number, result and denominator comes from the thread, the Scout or screens/index.json. Practice is not hidden cases, an open pull request is
+   not a release, a test project is not a customer.
+8. A teammate needs their own voice for this kind, or choose captions. Teammates other than the one who asked say yes to their part in the thread first.
+
+    {
+     "title": "What did we hold back?",
+     "idea": "A test project improves on ten unseen cases. Four failures remain.",
+     "format": "lesson", "presentation": "screens", "audience": "Engineers on LinkedIn", "script_mode": "rewrite", "audio": "captions",
+     "ratio": "16:9", "music": "", "cast": [{"name": "Narrator", "voice": "woman"}],
+     "shots": [
+      {"scene": "Practice", "kind": "screen", "seconds": 4, "file": "screens/experiment-proven.jpg", "look": ["idea four"], "label": "Practice",
+       "headline": "6 of 7 passed", "who": "Narrator", "line": "How did it do on unseen cases?", "tell": "Idea four passes six practice cases"},
+      {"scene": "Hidden", "kind": "screen", "seconds": 4, "file": "screens/experiment-proven.jpg", "look": ["proof"], "label": "10 hidden cases",
+       "headline": "0 to 6 passed", "who": "Narrator", "line": "Six passed. Four still fail.", "tell": "The same ten hidden cases test both versions"},
+      {"scene": "The end", "kind": "end", "seconds": 2.5, "text": "The fastest path from failure to fix."}],
+     "needs": []
+    }
+
 ## If something important is open
 Ask first when a wrong guess would cost them a whole film: what it is about, or who it is for. Everything else you decide yourself and say in one line.
 Never ask what the thread, the Scout or the pack answers, and never ask a second time in a thread: after one round you decide. Write
@@ -140,7 +179,7 @@ they asked for, and leave everything else alone, also what you would do better t
      `cut`. If the description caused the mistake, change `see` instead.
    - `zoom` on a shot: 0 no zoom at all, 1 as it is, up to 1.5. "Too much zoom": 0.4. Closer or wider on a real screen is `look` first, then `zoom`.
    - `film` holds what is true for the whole film: `music`, `captions` (`{"show": false}` or `{"size": 0.7}`, 1 is normal), `levels` (`{"music": -4}`, in
-     decibels, for `voice`, `music` and `sounds`), `redo: ["music"]`, `title`.
+     decibels, for `voice`, `music` and `sounds`), `redo: ["music"]`, `title`, `audio`, and the brief of a film led by screens.
    - Words they give you go in exactly as they wrote them. A changed `line` on a `talk` shot makes its voice and its clip again.
    - A drawn shot costs two or three minutes, everything else almost nothing. Prefer the change that draws nothing when both do what they asked.
 3. Your message is one short line that says what you change and where, in their words: "Moving the zoom in scene 3 to the cause line." A small clear fix
