@@ -12,6 +12,7 @@ import logging
 import os
 import re
 import subprocess
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -67,7 +68,20 @@ def inline(path: Path) -> dict:
     return {"type": "inline_base64", "content_base64": base64.b64encode(path.read_bytes()).decode(), "mime_type": mime}
 
 
+LOCKS: dict[str, threading.Lock] = {}
+
+
+def one(out: Path) -> threading.Lock:
+    """Two shots that need the same part wait for each other: it is made and paid for once."""
+    return LOCKS.setdefault(str(out), threading.Lock())
+
+
 def fetch(path: str, body: dict, out: Path, limit: int = 560) -> Path:
+    with one(out):
+        return fetch_one(path, body, out, limit)
+
+
+def fetch_one(path: str, body: dict, out: Path, limit: int) -> Path:
     """Start a picture or video, or pick up the one already started, and save it."""
     if out.exists():
         return out
@@ -80,7 +94,12 @@ def fetch(path: str, body: dict, out: Path, limit: int = 560) -> Path:
     end = time.monotonic() + limit
     while time.monotonic() < end:
         time.sleep(5)
-        state = call("GET", f"{path}/{ident}")
+        try:
+            state = call("GET", f"{path}/{ident}")
+        except RuntimeError as error:
+            if re.search(r" (404|410) ", str(error)):
+                note.unlink(missing_ok=True)  # they no longer know this job: the next try starts a new one
+            raise
         if state.get("status") not in BUSY:
             break
     url = next((v for k, v in state.items() if "url" in k and isinstance(v, str) and v.startswith("https://")), None)
@@ -242,15 +261,16 @@ def speak(line: str, how: str, voice: str, folder: Path) -> tuple[Path, list]:
     text = f"[{how}] {text}" if how else text
     out = place(folder, "voice", name(text, voice, SPEECH), ".wav")
     times = out.with_suffix(".json")
-    if not (out.exists() and times.exists()):
-        doc = call("POST", f"text-to-speech/{voice}/with-timestamps?output_format=pcm_48000", {"text": text, "model_id": SPEECH})
-        import wave
-        with wave.open(str(out), "wb") as w:
-            w.setnchannels(1)
-            w.setsampwidth(2)
-            w.setframerate(48000)
-            w.writeframes(base64.b64decode(doc["audio_base64"]))
-        times.write_text(json.dumps(doc.get("alignment") or doc.get("normalized_alignment") or {}))
+    with one(out):
+        if not (out.exists() and times.exists()):
+            doc = call("POST", f"text-to-speech/{voice}/with-timestamps?output_format=pcm_48000", {"text": text, "model_id": SPEECH})
+            import wave
+            with wave.open(str(out), "wb") as w:
+                w.setnchannels(1)
+                w.setsampwidth(2)
+                w.setframerate(48000)
+                w.writeframes(base64.b64decode(doc["audio_base64"]))
+            times.write_text(json.dumps(doc.get("alignment") or doc.get("normalized_alignment") or {}))
     return out, spoken(json.loads(times.read_text()))
 
 
@@ -291,10 +311,11 @@ def moving(plan: dict, shot: dict, still: Path, voice: Path | None, folder: Path
 def sound(text: str, seconds: float, folder: Path, music: bool = False) -> Path:
     seconds = min(max(round(seconds + 0.5, 1), 1), 120 if music else 20)
     out = place(folder, "sound", name(text, seconds, music), ".mp3")
-    if not out.exists():
-        body = {"prompt": text, "music_length_ms": int(max(seconds, 10) * 1000), "force_instrumental": True} if music else \
-            {"text": text, "duration_seconds": seconds, "prompt_influence": 0.5}
-        out.write_bytes(call("POST", "music" if music else "sound-generation", body, raw=True, timeout=240))
+    with one(out):
+        if not out.exists():
+            body = {"prompt": text, "music_length_ms": int(max(seconds, 10) * 1000), "force_instrumental": True} if music else \
+                {"text": text, "duration_seconds": seconds, "prompt_influence": 0.5}
+            out.write_bytes(call("POST", "music" if music else "sound-generation", body, raw=True, timeout=240))
     return out
 
 
@@ -308,7 +329,7 @@ def timeline(plan: dict, parts: dict) -> list[dict]:
         mouth = s["kind"] == "talk" and p.get("clip")  # the lips start with the clip
         lead = 0
         if p.get("voice") and not mouth:  # over a screen the voice comes just before the picture, except out of a silence
-            lead = 0.12 if not shots or s["music"] == "off" or shots[-1]["music"] == "off" else -0.2
+            lead = 0.12 if not shots or s["kind"] == "talk" or s["music"] == "off" or shots[-1]["music"] == "off" else -0.2
         words_ = p.get("words") or []
         end = max(words_[-1][2] if words_ else 0, 0)
         tail = 0.16 if after.get("kind") == "talk" else 0.3

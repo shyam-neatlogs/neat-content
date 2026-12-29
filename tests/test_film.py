@@ -20,7 +20,7 @@ PLAN = {"title": "Be Nicer", "idea": "One line breaks everything.", "ratio": "16
         "cast": [{"name": "Kabir", "looks": "round glasses", "voice": "shyam"}, {"name": "Tara", "looks": "black bob", "voice": "ajay"}],
         "shots": [{"seconds": 2.5, "kind": "action", "scene": "The key", "tell": "Kabir presses a key", "see": "A finger, huge, lands on one key.", "sound": "a click", "text": "Friday, 6 PM", "camera": "Top-down"},
                   {"seconds": 1, "kind": "talk", "scene": "The key", "tell": "Kabir stares at it", "who": "Kabir", "line": "I only changed one single little line and now look at it", "see": "Kabir stares.", "how": "small"},
-                  {"seconds": 3, "kind": "screen", "file": "../../secret.png", "tell": "The screen glows", "see": "The screen glows."}],
+                  {"seconds": 3, "kind": "screen", "file": "screens/incident.jpg", "tell": "The screen glows", "see": "The screen glows."}],
         "needs": ["The real number"]}
 VOICES = {"shyam": {"voice_id": "v1", "agreement": "yes"}, "ajay": {"voice_id": "v2"}}
 
@@ -72,13 +72,17 @@ class FilmTests(unittest.TestCase):
         self.assertEqual(said["shots"][0]["seconds"], 4)  # measured: 3.4 to 3.8 seconds; the plan must not promise less
 
     def test_only_agreed_voices_and_only_files_from_the_thread(self):
-        plan = self.plan()
+        plan = self.plan(shots=PLAN["shots"][:2] + [{**PLAN["shots"][2], "file": "../../secret.png"}])
         self.assertEqual([c["voice"] for c in plan["cast"]], ["shyam", ""])
         self.assertEqual((plan["shots"][2]["kind"], plan["shots"][2]["file"]), ("action", ""))
 
     def test_a_broken_plan_is_no_plan(self):
         for bad in ({"shots": "no"}, {"shots": []}, {"shots": [1, {"see": ""}]}):
             self.assertIsNone(self.plan(**bad))
+        self.assertEqual(self.plan(shots=[{**PLAN["shots"][0], "tone": ["dark"], "enter": {}, "seconds": 10 ** 400}] * 2)["shots"][0]["tone"], "dark")
+        self.assertTrue(self.plan(shots=[{**PLAN["shots"][2], "look": [[10 ** 400, 0, 1, 1]]}] * 2))
+        (self.home / "deep.json").write_text("[" * 150_000)
+        self.assertIsNone(film.read(self.home / "deep.json", {}))
         self.assertLessEqual(self.plan(shots=[PLAN["shots"][0]] * 200)["seconds"], film.MAX_SECONDS + 3)
         self.assertTrue(self.plan(shots=[{**PLAN["shots"][0], "seconds": float("nan")}] * 3))
 
@@ -108,6 +112,72 @@ class FilmTests(unittest.TestCase):
         film.on_press(self.bot, click(self.slack, film.MAKE))
         self.assertIn("[real cause]", self.whispers[-1])
         self.assertEqual(self.bot.films.qsize(), 0)
+
+    def test_a_missing_real_screen_stops_the_film_and_is_asked_for(self):
+        self.bot = app.Bot(self.slack, self.home, planner({**PLAN, "shots": PLAN["shots"][:2] + [{**PLAN["shots"][2], "file": "inputs/page.webp"}]}))
+        self.ask()
+        self.assertIn("page.webp", json.dumps([kw for kind, kw in self.slack.calls if kind == "post"][-1]["blocks"]))
+        film.on_press(self.bot, click(self.slack, film.MAKE))
+        self.assertIn("page.webp", self.whispers[-1])
+        self.assertEqual(self.bot.films.qsize(), 0)  # our product is never drawn instead
+
+    def test_a_plan_from_before_an_update_says_so(self):
+        self.ask()
+        path = next(film.folder_of(self.home, jobs.Job(channel="C1", thread="100.1", user="U1", text="")).glob("plan-1.json"))
+        plan = json.loads(path.read_text())
+        for s in plan["shots"]:
+            s.pop("tell")
+        path.write_text(json.dumps(plan))
+        film.on_press(self.bot, click(self.slack, film.MAKE))
+        self.assertIn("older version", self.whispers[-1])
+
+    def test_a_number_finishes_counting_whatever_is_said(self):
+        card = {"kind": "card", "seconds": 1, "score": {"before": "4 of 13", "after": "13 of 13"}, "who": "Kabir", "line": "Fixed."}
+        shots = self.plan(shots=[card, {"kind": "end", "seconds": 1, "who": "Kabir", "line": "Go."}])["shots"]
+        self.assertEqual([s["seconds"] for s in shots], [2.5, 2.5])
+
+    def test_a_tall_page_shows_its_bottom_and_a_click_stays_in_its_shot(self):
+        shot = {"size": (1600, 4000), "dur": 1.25, "look": [[0.1, 0.8, 0.4, 0.05]] * 3, "cursor": "Kabir", "click": True}
+        page = edit.page_of(shot, 1920, 1080, 10.0)
+        box = page["looks"][0]["box"]
+        self.assertAlmostEqual((box[1] + 8) / page["h"], 0.8, places=2)
+        self.assertEqual(page["h"], 3840)
+        self.assertLess(page["cursor"]["click"], 11.25)
+        self.assertLess(page["cursor"]["y0"], 1080)
+
+    def test_a_recording_goes_on_in_the_next_shot(self):
+        clip = self.home / "race.mp4"
+        clip.write_bytes(b"x")
+        s = {"kind": "screen", "file": "screens/experiment-race.mp4", "clip": clip, "size": (1600, 900), "look": [], "speed": 2, "from_second": 1, "text": "", "who": "", "lead": 0, "dur": 2}
+        shots = [{**s, "at": 0}, {**s, "at": 2, "from_second": 0}, {**s, "at": 4, "from_second": 0}]
+        page, _ = edit.compose(self.plan(), shots, self.home / "edit")
+        html = (page / "index.html").read_text()
+        for start in ('data-media-start="1"', 'data-media-start="5"', 'data-media-start="9"'):
+            self.assertIn(start, html)
+
+    def test_a_lost_job_is_forgotten_and_one_part_is_made_once(self):
+        out = self.home / "p.png"
+        out.with_name("p.png.job").write_text("gone")
+        with mock.patch.object(filmkit.time, "sleep"), mock.patch.object(filmkit, "call", side_effect=RuntimeError("flows/image/gone 404 no")):
+            self.assertRaises(RuntimeError, filmkit.fetch, "flows/image", {}, out)
+        self.assertFalse(out.with_name("p.png.job").exists())
+        from concurrent.futures import ThreadPoolExecutor
+        import base64, time
+        made = []
+
+        def call(*a, **k):
+            made.append(1)
+            time.sleep(0.1)
+            return {"audio_base64": base64.b64encode(b"\0" * 960).decode(), "alignment": {}}
+        with mock.patch.object(filmkit, "call", call), ThreadPoolExecutor(3) as pool:
+            list(pool.map(lambda _: filmkit.speak("Nice.", "", "v1", self.home), range(3)))
+        self.assertEqual(len(made), 1)
+
+    def test_two_voices_never_overlap_when_a_clip_failed(self):
+        plan = self.plan(shots=[PLAN["shots"][1]] * 2)
+        words = [("I", 0, 0.94)]
+        a, b = filmkit.timeline(plan, {1: {"clip": "c.mp4", "voice": "v", "words": words}, 2: {"clip": None, "voice": "v", "words": words}})
+        self.assertGreater(b["at"] + b["lead"], a["at"] + a["lead"] + 0.94)
 
     def test_only_listed_teammates_are_drawn_after_a_photo(self):
         plan = self.plan(cast=[{"name": "Shyam", "person": "shyam", "looks": "a clown"}, {"name": "Boss", "person": "ceo", "looks": "tall"}])
@@ -175,7 +245,7 @@ class FilmTests(unittest.TestCase):
         self.ask()
         film.on_press(self.bot, click(self.slack, film.MAKE))
         with mock.patch.object(filmkit, "make", side_effect=ValueError("boom")), mock.patch.object(film.log, "exception"):
-            film.work(self.bot, self.bot.films.get())
+            film.work(self.bot, self.bot.films.get(timeout=5))
         self.assertIn("Make it", buttons(self.slack))
 
     def test_an_old_plan_cannot_be_made_after_a_change(self):
@@ -192,7 +262,7 @@ class FilmTests(unittest.TestCase):
         out = self.home / "f.mp4"
         out.write_bytes(b"film")
         with mock.patch.object(filmkit, "make", return_value=(out, [2], ["nobody is heard at 3.0 s"])):
-            film.work(self.bot, self.bot.films.get())
+            film.work(self.bot, self.bot.films.get(timeout=5))
         self.assertEqual([kw for kind, kw in self.slack.calls if kind == "upload"][-1]["file_uploads"][0]["filename"], "be-nicer.mp4")
         self.assertEqual(buttons(self.slack)[-4:], ["Approve", "\U0001F44D Like", "\U0001F44E Dislike", "Give feedback"])
         self.assertIn("nobody is heard at 3.0 s", [kw for kind, kw in self.slack.calls if kind == "post"][-1]["text"])
@@ -205,7 +275,7 @@ class FilmTests(unittest.TestCase):
         self.ask()
         film.on_press(self.bot, click(self.slack, film.MAKE))
         with mock.patch.object(filmkit, "make", side_effect=filmkit.Trouble("The voices didn't answer.")):
-            film.work(self.bot, self.bot.films.get())
+            film.work(self.bot, self.bot.films.get(timeout=5))
         film.on_press(self.bot, click(self.slack, film.MAKE))
         self.assertEqual(self.bot.films.qsize(), 1)
 
