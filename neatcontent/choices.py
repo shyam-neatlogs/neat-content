@@ -19,7 +19,7 @@ import re
 from pathlib import Path
 
 MAX_CHOICES = 5
-ACTION = "designbot_choice"
+ACTION = "neatcontent_choice"
 
 
 def load(out_dir: Path) -> dict:

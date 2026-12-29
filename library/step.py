@@ -5,7 +5,7 @@
 
 All three intents are required (short, plain words; the owner and teammates read them in Slack).
 The command's output passes through unchanged and its exit code is returned.
-Each call appends two lines (start, done) to $DESIGNBOT_PROGRESS when the Slack job sets it.
+Each call appends two lines (start, done) to $NEATCONTENT_PROGRESS when the Slack job sets it.
 """
 import json
 import os
@@ -36,7 +36,7 @@ def parse(argv):
 
 
 def record(entry):
-    path = os.environ.get("DESIGNBOT_PROGRESS")
+    path = os.environ.get("NEATCONTENT_PROGRESS")
     if not path:
         return
     with open(path, "a") as fh:

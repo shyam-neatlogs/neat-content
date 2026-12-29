@@ -15,14 +15,14 @@ import time
 
 from . import progress
 
-log = logging.getLogger("designbot.ui")
+log = logging.getLogger("neatcontent.ui")
 
 LOADING = ["is reading the thread…", "is thinking…", "is designing…", "is checking the result…"]
 
 
 def feedback_blocks(job_key: str) -> list[dict]:
     return [{"type": "context_actions", "elements": [{
-        "type": "feedback_buttons", "action_id": "designbot_feedback",
+        "type": "feedback_buttons", "action_id": "neatcontent_feedback",
         "positive_button": {"text": {"type": "plain_text", "text": "Good"}, "value": f"good|{job_key}",
                             "accessibility_label": "This reply was helpful"},
         "negative_button": {"text": {"type": "plain_text", "text": "Not right"}, "value": f"bad|{job_key}",

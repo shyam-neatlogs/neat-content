@@ -1,6 +1,6 @@
-# designbot: the code as built
+# neatcontent: the code as built
 
-This folder is the working designbot as it runs today. It is a copy for reading, not a package you can deploy.
+This folder is the working neatcontent as it runs today. It is a copy for reading, not a package you can deploy.
 - How to stand it up: `../docs/03-make-your-own-bot.md` and `../docs/04-agent37.md`.
 - What each file does: `../docs/02-code-map.md`.
 

@@ -73,7 +73,7 @@ def blocks(records: list[dict], state: str, seconds: float) -> tuple[str, list[d
         out.append({"type": "section", "text": {"type": "mrkdwn", "text": text[:2900]}})
     calls = sum(len(s["calls"]) for s in steps)
     out.append({"type": "context", "elements": [{"type": "mrkdwn",
-                "text": f"designbot · {len(steps)} step{'s' if len(steps) != 1 else ''} · {int(seconds)} s"}]})
+                "text": f"neatcontent · {len(steps)} step{'s' if len(steps) != 1 else ''} · {int(seconds)} s"}]})
     out = out[:49]
     fallback = f"{head}: {macro}" if macro else head
     return fallback, out

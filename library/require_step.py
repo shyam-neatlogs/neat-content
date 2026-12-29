@@ -48,7 +48,7 @@ def main():
     if data.get("tool_name") != "Bash":
         return 0
     command = (data.get("tool_input") or {}).get("command", "")
-    if any(s in command for s in (".designbot-secrets", "DEV_NEATLOGS_PASSWORD", "QAT_START_LINK", "qat-start-link",
+    if any(s in command for s in (".neatcontent-secrets", "DEV_NEATLOGS_PASSWORD", "QAT_START_LINK", "qat-start-link",
                                        ".config/gh", "GITHUB_TOKEN", "GH_TOKEN", "NEATLOGS_API_KEY", "auth token", "--show-token")) \
             or re.search(r"(github_app|qat)_ed25519(?!\.pub)", command):
         print("That holds a secret. Use dev-signin, qat-up or app-code instead; never read it.", file=sys.stderr)

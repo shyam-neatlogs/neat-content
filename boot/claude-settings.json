@@ -4,7 +4,7 @@
       {
         "matcher": "Bash",
         "hooks": [
-          { "type": "command", "command": "python3 /opt/designbot/require_step.py" }
+          { "type": "command", "command": "python3 /opt/neatcontent/require_step.py" }
         ]
       }
     ]

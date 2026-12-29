@@ -10,7 +10,7 @@ What a person sees in Neatlogs:
 
 Built from the Claude Code transcript of this job only (records since the job started) and the
 `step` progress records. Never sent: system prompts, reminders, thinking, request blobs, email
-addresses, anything under ~/.designbot-secrets. Tracing never fails a job: every error is logged.
+addresses, anything under ~/.neatcontent-secrets. Tracing never fails a job: every error is logged.
 """
 from __future__ import annotations
 
@@ -24,8 +24,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 ENDPOINT = os.environ.get("NEATLOGS_ENDPOINT", "").rstrip("/")
-WORKFLOW = os.environ.get("NEATLOGS_WORKFLOW", "designbot-test")
-TAGS = [t for t in os.environ.get("NEATLOGS_TAGS", "test,designbot").split(",") if t]
+WORKFLOW = os.environ.get("NEATLOGS_WORKFLOW", "neatcontent-test")
+TAGS = [t for t in os.environ.get("NEATLOGS_TAGS", "test,neatcontent").split(",") if t]
 TEXT_CAP = 100_000  # characters per input/output text: keep it all; the screen trims, the store keeps
 IMAGE_CAP = 2_000_000  # bytes of one image sent inline (base64 in the trace; the viewer must draw it)
 BODY_CAP = 12_000_000  # whole request; images are dropped first above this
@@ -351,7 +351,7 @@ def export(job, result, ask: str, started: float, progress_path: Path | None, lo
                 return
             # A second of slack: the first record of this run can carry the start's own second.
             records = records_since(path, iso(started - 1))
-            from designbot import progress as prog  # local import keeps this module testable alone
+            from neatcontent import progress as prog  # local import keeps this module testable alone
             steps = prog.read(progress_path) if progress_path else []
             trace = build(job, result, ask, records, steps, started)
             status = send(trace, key)

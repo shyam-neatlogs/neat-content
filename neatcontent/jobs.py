@@ -13,13 +13,13 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
-HOME = Path(os.environ.get("DESIGNBOT_HOME", str(Path.home() / "designbot")))
-SKILL = Path(os.environ.get("DESIGNBOT_SKILL", "/opt/designbot/skill/design-bot/SKILL.md"))
+HOME = Path(os.environ.get("NEATCONTENT_HOME", str(Path.home() / "neatcontent")))
+SKILL = Path(os.environ.get("NEATCONTENT_SKILL", "/opt/neatcontent/skill/neat-content/SKILL.md"))
 CLAUDE = os.environ.get("CLAUDE_CODE_BIN", "claude")
-SETTINGS = Path(os.environ.get("DESIGNBOT_SETTINGS", "/opt/designbot/claude-settings.json"))
-TIMEOUT = int(os.environ.get("DESIGNBOT_TIMEOUT_SECONDS", "600"))
-MAX_TURNS = os.environ.get("DESIGNBOT_MAX_TURNS", "60")
-MODEL = os.environ.get("DESIGNBOT_MODEL", "")
+SETTINGS = Path(os.environ.get("NEATCONTENT_SETTINGS", "/opt/neatcontent/claude-settings.json"))
+TIMEOUT = int(os.environ.get("NEATCONTENT_TIMEOUT_SECONDS", "600"))
+MAX_TURNS = os.environ.get("NEATCONTENT_MAX_TURNS", "60")
+MODEL = os.environ.get("NEATCONTENT_MODEL", "")
 MAX_FILES = 10
 MAX_BYTES = 50 * 1024 * 1024
 KINDS = (".png", ".pdf")  # what goes to Slack: images or PDFs only, never the .facet file
@@ -152,10 +152,10 @@ def run_job(job: Job, home: Path = HOME, runner=subprocess.run, context: str = "
         if not ask:
             result.reply = "Tell me what to draw after the mention, for example: draw a 2x2 of button states."
             return result
-        env = {**os.environ, "DESIGNBOT_CHANNEL": job.channel, "DESIGNBOT_THREAD": job.thread,
-               "DESIGNBOT_ASK": ask[:500]}
+        env = {**os.environ, "NEATCONTENT_CHANNEL": job.channel, "NEATCONTENT_THREAD": job.thread,
+               "NEATCONTENT_ASK": ask[:500]}
         if progress:
-            env["DESIGNBOT_PROGRESS"] = str(progress)
+            env["NEATCONTENT_PROGRESS"] = str(progress)
         for secret in ("DEV_NEATLOGS_PASSWORD", "QAT_START_LINK", "SLACK_BOT_TOKEN", "SLACK_APP_TOKEN",
                        "GITHUB_TOKEN", "GH_TOKEN", "NEATLOGS_API_KEY"):
             env.pop(secret, None)  # Claude never needs these
@@ -193,8 +193,8 @@ def run_job(job: Job, home: Path = HOME, runner=subprocess.run, context: str = "
                    "files": len(result.files), "cost_usd": result.cost_usd,
                    "seconds": result.seconds, "ask_chars": len(ask)})
         if ask and runner is subprocess.run:  # real runs only, never in tests
-            from designbot import tracing
-            tracing.export(job, result, ask, wall, progress, logging.getLogger("designbot"))
+            from neatcontent import tracing
+            tracing.export(job, result, ask, wall, progress, logging.getLogger("neatcontent"))
 
 
 def parse(stdout: str) -> dict:

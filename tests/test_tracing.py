@@ -3,8 +3,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from designbot import tracing
-from designbot.jobs import Job, Result
+from neatcontent import tracing
+from neatcontent.jobs import Job, Result
 
 
 def rec(kind, ts, content, mid=None, usage=None):
@@ -37,7 +37,7 @@ class TracingTest(unittest.TestCase):
         t = tracing.build(self.job, res, "draw it", self.records, [], 1797566400.0)
         body = json.dumps(t)
         self.assertEqual(t["name"], "draw it")
-        self.assertEqual(t["attributes"]["neatlogs.workflow_name"], "designbot-test")
+        self.assertEqual(t["attributes"]["neatlogs.workflow_name"], "neatcontent-test")
         self.assertEqual(t["attributes"]["neatlogs.session.id"], "slack:C1:111.2")
         names = [c["name"] for c in t["children"]]
         self.assertEqual(names, ["Step 01 · Read the code", "Deliver"])
@@ -55,7 +55,7 @@ class TracingTest(unittest.TestCase):
         self.assertNotIn("a@b.co", body)
         self.assertNotIn("me@x.com", body)
         for span in [t] + t["children"] + step:
-            self.assertEqual(span["attributes"]["neatlogs.tags"], ["test", "designbot"])
+            self.assertEqual(span["attributes"]["neatlogs.tags"], ["test", "neatcontent"])
 
     def test_debug_details_ride_along(self):
         res = Result(ok=False, reply="That run failed.", session="s1", seconds=6.0,

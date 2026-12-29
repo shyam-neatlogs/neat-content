@@ -23,8 +23,8 @@ IDENTITY = Path("<path to the design identity folder>")
 TEAM = {"neat-soft": Path("<path to the team skill>")}  # team plugin skills
 FACET = HERE.parent / "build/facet"   # exported Facet main: out/facet (Linux binary) and src/skills/facet
 # Our own code: every file in these folders (a new boot script or tool can never be left out).
-FILES = ["Dockerfile", "requirements.txt", "skill/design-bot/SKILL.md"] + sorted(
-    str(p.relative_to(HERE)) for d in ("designbot", "boot", "library")
+FILES = ["Dockerfile", "requirements.txt", "skill/neat-content/SKILL.md"] + sorted(
+    str(p.relative_to(HERE)) for d in ("neatcontent", "boot", "library")
     for p in (HERE / d).iterdir() if p.is_file() and p.suffix in (".py", ".sh", ".json"))
 SKIP_DIRS = {"tests", "__pycache__", "agents"}
 SKIP_NAMES = {".DS_Store"}
@@ -38,7 +38,7 @@ def stage() -> Path:
         dest = root / name
         dest.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(HERE / name, dest)
-    ident = root / "skill/design-bot/identity"
+    ident = root / "skill/neat-content/identity"
     ident.mkdir(parents=True, exist_ok=True)
     shutil.copyfile(IDENTITY / "DESIGN.md", ident / "DESIGN.md")
     shutil.copyfile(IDENTITY / "tokens/kit.json", ident / "kit.json")
@@ -57,7 +57,7 @@ def stage() -> Path:
             dest = root / "skills" / skill / rel
             dest.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(path, dest)
-    (root / "designbot" / "build_info.json").write_text(json.dumps(build_info(root), indent=1))
+    (root / "neatcontent" / "build_info.json").write_text(json.dumps(build_info(root), indent=1))
     return root
 
 
@@ -74,7 +74,7 @@ def build_info(root: Path) -> dict:
         skills[d.name] = (version.group(1) if version else (max(latest, key=lambda v: tuple(map(int, v.split("."))))
                                                              if latest else "")) or digest_dir(d)[:10]
     return {"built_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
-            "bot_code": digest_dir(root / "designbot")[:12], "skill_text": digest_dir(root / "skill")[:12],
+            "bot_code": digest_dir(root / "neatcontent")[:12], "skill_text": digest_dir(root / "skill")[:12],
             "facet": hashlib.sha256((root / "vendor/facet").read_bytes()).hexdigest()[:12], "skills": skills}
 
 

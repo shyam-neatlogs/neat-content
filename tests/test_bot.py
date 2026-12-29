@@ -8,9 +8,9 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-os.environ["DESIGNBOT_SKILL"] = "/nonexistent"
+os.environ["NEATCONTENT_SKILL"] = "/nonexistent"
 
-from designbot import app, choices, jobs  # noqa: E402
+from neatcontent import app, choices, jobs  # noqa: E402
 
 
 class FakeSlack:
@@ -74,7 +74,7 @@ class BotTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.home = Path(self.tmp.name)
-        os.environ["DESIGNBOT_ALLOWED_USERS"] = "U1, U2"
+        os.environ["NEATCONTENT_ALLOWED_USERS"] = "U1, U2"
 
     def tearDown(self):
         self.tmp.cleanup()
@@ -124,11 +124,11 @@ class BotTests(unittest.TestCase):
     def test_not_allowed_user_gets_refusal_and_no_job(self):
         slack = FakeSlack()
         bot = app.Bot(slack, self.home, fake_claude())
-        os.environ["DESIGNBOT_ALLOWED_USERS"] = "U1"
+        os.environ["NEATCONTENT_ALLOWED_USERS"] = "U1"
         bot.on_mention({**EVENT, "user": "U9"})
         self.assertEqual(bot.queue.qsize(), 0)
         self.assertEqual(slack.calls[0][1]["text"], app.NOT_ALLOWED)
-        os.environ["DESIGNBOT_ALLOWED_USERS"] = "U1, U2"
+        os.environ["NEATCONTENT_ALLOWED_USERS"] = "U1, U2"
 
     def test_second_mention_while_busy_is_queued(self):
         slack = FakeSlack()
@@ -188,11 +188,11 @@ class ContextTests(unittest.TestCase):
 
     def test_anyone_by_default_and_star(self):
         for value in ("", "*"):
-            os.environ["DESIGNBOT_ALLOWED_USERS"] = value
+            os.environ["NEATCONTENT_ALLOWED_USERS"] = value
             self.assertTrue(app.may_ask("U999"))
-        os.environ["DESIGNBOT_ALLOWED_USERS"] = "U1"
+        os.environ["NEATCONTENT_ALLOWED_USERS"] = "U1"
         self.assertFalse(app.may_ask("U999"))
-        os.environ["DESIGNBOT_ALLOWED_USERS"] = ""
+        os.environ["NEATCONTENT_ALLOWED_USERS"] = ""
 
     def test_dm_is_a_request_but_bot_and_edits_are_not(self):
         slack = FakeSlack()
@@ -204,7 +204,7 @@ class ContextTests(unittest.TestCase):
         self.assertEqual(bot.queue.qsize(), 1)
 
     def test_whole_thread_goes_into_the_prompt_with_attachments(self):
-        os.environ["DESIGNBOT_ALLOWED_USERS"] = ""
+        os.environ["NEATCONTENT_ALLOWED_USERS"] = ""
         slack = FakeSlack()
         slack.thread = [
             {"ts": "100.1", "user": "U2", "text": "We need the empty state for experiments",
@@ -235,14 +235,14 @@ class StreamTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.home = Path(self.tmp.name)
-        os.environ["DESIGNBOT_ALLOWED_USERS"] = ""
+        os.environ["NEATCONTENT_ALLOWED_USERS"] = ""
 
     def tearDown(self):
         self.tmp.cleanup()
 
     def stepping_claude(self):
         def runner(cmd, cwd, env=None, **kw):
-            prog = Path(env["DESIGNBOT_PROGRESS"])
+            prog = Path(env["NEATCONTENT_PROGRESS"])
             with open(prog, "a") as fh:
                 base = {"macro": "Draw button states", "meso": "Build the board", "micro": "Build four cells", "id": 1}
                 fh.write(json.dumps({**base, "event": "start", "tool": "facet build"}) + "\n")
@@ -295,7 +295,7 @@ class ChoiceTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.home = Path(self.tmp.name)
-        os.environ["DESIGNBOT_ALLOWED_USERS"] = ""
+        os.environ["NEATCONTENT_ALLOWED_USERS"] = ""
 
     def tearDown(self):
         self.tmp.cleanup()
@@ -332,7 +332,7 @@ class ChoiceTests(unittest.TestCase):
         slack.calls.clear()
         bot.on_choice({"user": {"id": "U2"}, "channel": {"id": "C1"}, "team": {"id": "T1"},
                        "message": {"ts": "300.1", "thread_ts": "100.1", "blocks": decision["blocks"]},
-                       "actions": [{"action_id": "designbot_choice_row_1", "action_ts": "300.2",
+                       "actions": [{"action_id": "neatcontent_choice_row_1", "action_ts": "300.2",
                                     "text": {"type": "plain_text", "text": "B · Paper"},
                                     "value": "Go with B and build the full screen"}]})
         update = [c[1] for c in slack.calls if c[0] == "update"][0]
@@ -347,7 +347,7 @@ class RestartTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.home = Path(self.tmp.name)
-        os.environ["DESIGNBOT_ALLOWED_USERS"] = ""
+        os.environ["NEATCONTENT_ALLOWED_USERS"] = ""
 
     def tearDown(self):
         self.tmp.cleanup()
@@ -380,7 +380,7 @@ class FollowTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.home = Path(self.tmp.name)
-        os.environ["DESIGNBOT_ALLOWED_USERS"] = ""
+        os.environ["NEATCONTENT_ALLOWED_USERS"] = ""
 
     def tearDown(self):
         self.tmp.cleanup()
@@ -432,7 +432,7 @@ class FollowTests(unittest.TestCase):
 
 class PlanStreamTests(unittest.TestCase):
     def test_lines_are_sent_once_and_nothing_spins_at_the_end(self):
-        from designbot import slackui
+        from neatcontent import slackui
         slack = FakeSlack()
         job = jobs.Job(channel="C1", thread="100.1", user="U1", text="x", ts="100.1", team="T1")
         ui = slackui.ThreadUI(slack, job, "T1")
@@ -455,7 +455,7 @@ class StepSignalTests(unittest.TestCase):
         import signal as sig
         with tempfile.TemporaryDirectory() as tmp:
             prog = Path(tmp) / "p.jsonl"
-            env = {**os.environ, "DESIGNBOT_PROGRESS": str(prog)}
+            env = {**os.environ, "NEATCONTENT_PROGRESS": str(prog)}
             step = Path(__file__).resolve().parent.parent / "library" / "step.py"
             p = subprocess.Popen([sys.executable, str(step), "--macro", "m", "--meso", "s", "--micro", "x",
                                   "--", "sleep", "30"], env=env)

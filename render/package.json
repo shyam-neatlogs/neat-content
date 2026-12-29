@@ -1,6 +1,0 @@
-{
-  "name": "designbot-render",
-  "private": true,
-  "description": "Headless Chromium renderer for the design bot",
-  "dependencies": { "playwright": "1.66.0" }
-}

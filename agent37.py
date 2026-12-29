@@ -1,14 +1,14 @@
-"""Owner-run Agent37 helper for the design bot. Run it yourself in a Mac terminal.
+"""Owner-run Agent37 helper for the neat-content bot. Run it yourself in a Mac terminal.
 
   python3 -IB agent37.py status               read only: wallet, templates, instances
   python3 -IB agent37.py build SHA256         free private template build from build/context.tar.gz
   python3 -IB agent37.py create               BILLABLE: one instance, sleep off (asks you to type CREATE)
   python3 -IB agent37.py login ID             opens the instance terminal in your browser (run: claude auth login)
   python3 -IB agent37.py setup ID             installs the boot hook, checks Facet, fonts and Claude
-  python3 -IB agent37.py slack ID             puts the Slack tokens from ~/.config/secrets/design-bot/slack.env
+  python3 -IB agent37.py slack ID             puts the Slack tokens from ~/.config/secrets/neat-content/slack.env
                                               on the instance and restarts it (asks you to type SLACK)
   python3 -IB agent37.py logs ID              last 40 lines of the listener log
-  python3 -IB agent37.py update ID REV         move the instance to design-bot@REV (disk kept)
+  python3 -IB agent37.py update ID REV         move the instance to neat-content@REV (disk kept)
   python3 -IB agent37.py stop ID | start ID
 
 The workspace key comes from the Keychain item named in KEYCHAIN_ITEM (account "workspace")
@@ -30,13 +30,13 @@ from urllib.parse import urlsplit
 HERE = Path(__file__).resolve().parent
 API = "https://api.agent37.com/v1"
 SANDBOX = "https://sandbox.agent37.app/v1"
-TEMPLATE = "design-bot"
-SECRETS = Path.home() / ".config/secrets/design-bot/slack.env"
-SLACK_KEYS = {"SLACK_BOT_TOKEN": "xoxb-", "SLACK_APP_TOKEN": "xapp-", "DESIGNBOT_ALLOWED_USERS": ""}
-DEV_SECRETS = Path.home() / ".config/secrets/design-bot/dev.env"
+TEMPLATE = "neat-content"
+SECRETS = Path.home() / ".config/secrets/neat-content/slack.env"
+SLACK_KEYS = {"SLACK_BOT_TOKEN": "xoxb-", "SLACK_APP_TOKEN": "xapp-", "NEATCONTENT_ALLOWED_USERS": ""}
+DEV_SECRETS = Path.home() / ".config/secrets/neat-content/dev.env"
 DEV_KEYS = ("DEV_NEATLOGS_URL", "DEV_NEATLOGS_EMAIL", "DEV_NEATLOGS_PASSWORD")
-NEATLOGS_SECRETS = Path.home() / ".config/secrets/design-bot/neatlogs.env"  # dev project designbot: traces
-GITHUB_SECRETS = Path.home() / ".config/secrets/design-bot/github.env"  # GITHUB_TOKEN=github_pat_… (fine-grained, read-only)
+NEATLOGS_SECRETS = Path.home() / ".config/secrets/neat-content/neatlogs.env"  # dev project neatcontent: traces
+GITHUB_SECRETS = Path.home() / ".config/secrets/neat-content/github.env"  # GITHUB_TOKEN=github_pat_… (fine-grained, read-only)
 QAT_HOST = "<your-qat-host>"
 QAT_LINK_HOST = "<your-qat-start-link-host>"
 KEYCHAIN_ITEM = "<your Agent37 keychain item>"
@@ -46,12 +46,12 @@ HOSTS = sorted([
     "anthropic.com", "*.anthropic.com", "claude.ai", "*.claude.ai", "claude.com", "*.claude.com",
     "fonts.googleapis.com", "fonts.gstatic.com", "api.iconify.design",  # Facet fonts and icons
     "dev.neatlogs.com",  # the Neatlogs dev site, signed in as the owner (never prod)
-    "neatlogs-dev-cloud.neatlogs.com",  # traces of each job (dev project designbot)
+    "neatlogs-dev-cloud.neatlogs.com",  # traces of each job (dev project neatcontent)
     "github.com", "ssh.github.com", "api.github.com", "codeload.github.com",  # read-only: repos and PRs (never push)
     QAT_HOST, QAT_LINK_HOST,  # the owner's QAT VM (ssh) and its start link
 ])
 CONFIG = {
-    "name": "design-bot", "type": "default", "region": "us",
+    "name": "neat-content", "type": "default", "region": "us",
     "resources": {"cpu": 2, "memory": 4, "disk": 12},
     "auto_sleep": False, "auto_wake": False, "auto_delete_seconds": None,
     "network": {"allow": HOSTS},
@@ -150,7 +150,7 @@ def execute(identifier, command, user=None, check=True):
 def instance(identifier):
     require(re.fullmatch(r"[a-z0-9]{10}", identifier or ""), "Use the 10-character instance ID.")
     info = request("GET", f"{API}/instances/{identifier}")
-    require(info.get("name") == CONFIG["name"], "That is not the design-bot instance. Nothing changed.")
+    require(info.get("name") == CONFIG["name"], "That is not the neat-content instance. Nothing changed.")
     return info
 
 
@@ -189,7 +189,7 @@ def build(expected):
     existing = request("GET", f"{API}/templates/{TEMPLATE}", missing=True)
     print("Existing template revision:", existing and existing.get("revision"))
     created = request("POST", f"{API}/template-builds", {"name": TEMPLATE, "size_bytes": len(payload)},
-                      idempotency="designbot-" + digest)
+                      idempotency="neatcontent-" + digest)
     print("Build", created["id"], flush=True)
     request("PUT", created["upload_url"], payload)
     resource = f"{API}/template-builds/{created['id']}"
@@ -213,7 +213,7 @@ def create():
             f"sleep off, no public ports, outbound HTTPS only to Slack and Anthropic.\n"
             f"About ${monthly:.2f} a month while it exists and runs (disk only while stopped). "
             "Claude usage bills to your Anthropic account.", "CREATE")
-    made = request("POST", f"{API}/instances", cfg, idempotency=f"designbot-create-{template['image_digest'][-16:]}")
+    made = request("POST", f"{API}/instances", cfg, idempotency=f"neatcontent-create-{template['image_digest'][-16:]}")
     ident = made["id"]
     print("Instance", ident, flush=True)
     info = wait_for(f"{API}/instances/{ident}", "running", 300, 5)
@@ -233,9 +233,9 @@ def login(identifier):
 
 HOOK = r'''
 set -e
-mkdir -p ~/.agent37/hooks ~/designbot
+mkdir -p ~/.agent37/hooks ~/neatcontent
 H=~/.agent37/hooks/post-restart.sh
-LINE='nohup /opt/designbot/boot/start.sh >/dev/null 2>&1 &'
+LINE='nohup /opt/neatcontent/boot/start.sh >/dev/null 2>&1 &'
 if [ ! -f "$H" ]; then printf '#!/bin/bash\n' > "$H"; fi
 grep -qF "$LINE" "$H" || printf '%s\n' "$LINE" >> "$H"
 chmod 0755 "$H"
@@ -268,7 +268,7 @@ def setup(identifier):
     except Exception:
         ok = False
     print("claude login works" if ok else "claude is not signed in yet: run `login` and `claude auth login`")
-    execute(identifier, "nohup /opt/designbot/boot/start.sh >/dev/null 2>&1 &")
+    execute(identifier, "nohup /opt/neatcontent/boot/start.sh >/dev/null 2>&1 &")
     print("Listener started (it waits for Slack tokens if they are not set yet).")
 
 
@@ -287,9 +287,9 @@ def read_secrets():
     for name, prefix in SLACK_KEYS.items():
         require(values.get(name), f"{name} is missing in {SECRETS.name}.")
         require(value_ok(values[name], prefix), f"{name} does not look right (value not shown).")
-    require(values["DESIGNBOT_ALLOWED_USERS"] == "*" or
-            all(re.fullmatch(r"[UW][A-Z0-9]{6,}", u.strip()) for u in values["DESIGNBOT_ALLOWED_USERS"].split(",")),
-            "DESIGNBOT_ALLOWED_USERS must be * (anyone) or Slack member IDs like U0123ABCD, comma-separated.")
+    require(values["NEATCONTENT_ALLOWED_USERS"] == "*" or
+            all(re.fullmatch(r"[UW][A-Z0-9]{6,}", u.strip()) for u in values["NEATCONTENT_ALLOWED_USERS"].split(",")),
+            "NEATCONTENT_ALLOWED_USERS must be * (anyone) or Slack member IDs like U0123ABCD, comma-separated.")
     return values
 
 
@@ -346,8 +346,8 @@ def slack(identifier):
 SSH_SETUP = r"""
 set -e
 mkdir -p -m 700 ~/.ssh
-[ -f ~/.ssh/github_app_ed25519 ] || ssh-keygen -q -t ed25519 -N '' -C 'designbot@agent37 read-only neatlogs-app' -f ~/.ssh/github_app_ed25519
-[ -f ~/.ssh/qat_ed25519 ] || ssh-keygen -q -t ed25519 -N '' -C 'designbot@agent37' -f ~/.ssh/qat_ed25519
+[ -f ~/.ssh/github_app_ed25519 ] || ssh-keygen -q -t ed25519 -N '' -C 'neatcontent@agent37 read-only neatlogs-app' -f ~/.ssh/github_app_ed25519
+[ -f ~/.ssh/qat_ed25519 ] || ssh-keygen -q -t ed25519 -N '' -C 'neatcontent@agent37' -f ~/.ssh/qat_ed25519
 cat > ~/.ssh/config <<CFG
 Host github.com
   HostName ssh.github.com
@@ -389,15 +389,15 @@ CHECK = r"""
 facet --version
 curl -s -m 5 127.0.0.1:9222/json/version | grep -o '"Browser": "[^"]*"'
 echo "running now: $(pgrep -c -f '[c]laude -p')"
-grep -E 'requests from|Bolt app is running|picked up' ~/designbot/logs/listener.log | tail -2 | cut -c1-120
+grep -E 'requests from|Bolt app is running|picked up' ~/neatcontent/logs/listener.log | tail -2 | cut -c1-120
 """
 
 
 SAMPLES = r"""cd ~
 N=${N:-4}
 { ls -t .claude/projects/*/*.jsonl 2>/dev/null | head -n $N
-  ls -t designbot/jobs/*/progress/*.jsonl 2>/dev/null | head -n $((N*2))
-  ls designbot/jobs.jsonl 2>/dev/null; } | while read -r f; do echo "$(stat -c %s "$f") $(sha256sum "$f" | cut -c1-64) $f"; done
+  ls -t neatcontent/jobs/*/progress/*.jsonl 2>/dev/null | head -n $((N*2))
+  ls neatcontent/jobs.jsonl 2>/dev/null; } | while read -r f; do echo "$(stat -c %s "$f") $(sha256sum "$f" | cut -c1-64) $f"; done
 """
 CHUNK = 150_000
 
@@ -427,7 +427,7 @@ def samples(identifier, out):
 
 GH_LOGIN = r"""
 if gh auth status -h github.com >/dev/null 2>&1; then gh auth status -h github.com 2>&1 | grep -E 'Logged in|scopes'; exit 0; fi
-mkdir -p ~/designbot/logs; L=~/designbot/logs/gh-login.log; rm -f $L
+mkdir -p ~/neatcontent/logs; L=~/neatcontent/logs/gh-login.log; rm -f $L
 cat > /tmp/gh_device.py <<'PY'
 import json, subprocess, sys, time, urllib.parse, urllib.request
 CLIENT = "178c6fc778ccc68e1d6a"  # GitHub CLI's public OAuth app
@@ -502,7 +502,7 @@ def lanes(identifier):
 
 
 PROGRESS = r"""
-P=$(ls -t ~/designbot/jobs/*/progress/*.jsonl 2>/dev/null | head -1); echo "$P"
+P=$(ls -t ~/neatcontent/jobs/*/progress/*.jsonl 2>/dev/null | head -1); echo "$P"
 python3 - "$P" <<'PY'
 import json, sys
 seen = {}
@@ -514,7 +514,7 @@ for c in seen.values():
     print(("ok " if c.get("event") == "done" and c.get("code") == 0 else ".. " if c.get("event") != "done" else "x  ")
           + (c.get("meso") or "")[:50] + " | " + (c.get("micro") or "")[:90])
 PY
-ls -t ~/designbot/jobs/*/out/*/ 2>/dev/null | head -8
+ls -t ~/neatcontent/jobs/*/out/*/ 2>/dev/null | head -8
 """
 
 
@@ -535,7 +535,7 @@ for line in open(sys.argv[1]):
             t = json.dumps(b.get("content"))
             if "pdf" in t.lower() and len(t) < 3000: print("   ->", t[:300])
 PY
-P=$(ls -t ~/designbot/jobs/*/out/*/*.pdf 2>/dev/null | head -1)
+P=$(ls -t ~/neatcontent/jobs/*/out/*/*.pdf 2>/dev/null | head -1)
 python3 - "$P" <<'PY'
 import re, sys
 b = open(sys.argv[1], "rb").read()
@@ -588,8 +588,8 @@ def update(identifier, revision):
 
 def logs(identifier):
     instance(identifier)
-    out = execute(identifier, "tail -n 40 ~/designbot/logs/listener.log 2>/dev/null; "
-                  "tail -n 5 ~/designbot/jobs.jsonl 2>/dev/null", check=False)["stdout"]
+    out = execute(identifier, "tail -n 40 ~/neatcontent/logs/listener.log 2>/dev/null; "
+                  "tail -n 5 ~/neatcontent/jobs.jsonl 2>/dev/null", check=False)["stdout"]
     # The listener never logs tokens; mask anything token-shaped anyway.
     print(re.sub(r"(xox[a-z]-|xapp-|sk-ant-)[A-Za-z0-9-]+", r"\1***", out))
 

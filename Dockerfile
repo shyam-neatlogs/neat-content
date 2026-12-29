@@ -1,4 +1,4 @@
-# Design bot: Agent37 Claude Code base + Facet (Linux CLI) + Slack Socket Mode listener.
+# neat-content bot: Agent37 Claude Code base + Facet (Linux CLI) + Slack Socket Mode listener.
 # Everything is baked under /opt (the home folder /home/node is masked at runtime).
 FROM ghcr.io/agent37-platform/claude-code-base:latest
 
@@ -8,12 +8,12 @@ ENV DEBIAN_FRONTEND=noninteractive
 # Fonts: Inter from Debian; Instrument Sans and Geist Mono (the Neatlogs identity) from google/fonts.
 RUN apt-get update \
  && apt-get install -y --no-install-recommends fonts-inter fonts-dejavu-core fonts-noto-color-emoji fontconfig curl ca-certificates chromium git gh openssh-client \
- && mkdir -p /usr/local/share/fonts/designbot \
- && curl -fsSL -o "/usr/local/share/fonts/designbot/InstrumentSans.ttf" \
+ && mkdir -p /usr/local/share/fonts/neatcontent \
+ && curl -fsSL -o "/usr/local/share/fonts/neatcontent/InstrumentSans.ttf" \
       "https://raw.githubusercontent.com/google/fonts/main/ofl/instrumentsans/InstrumentSans%5Bwdth%2Cwght%5D.ttf" \
- && curl -fsSL -o "/usr/local/share/fonts/designbot/InstrumentSans-Italic.ttf" \
+ && curl -fsSL -o "/usr/local/share/fonts/neatcontent/InstrumentSans-Italic.ttf" \
       "https://raw.githubusercontent.com/google/fonts/main/ofl/instrumentsans/InstrumentSans-Italic%5Bwdth%2Cwght%5D.ttf" \
- && curl -fsSL -o "/usr/local/share/fonts/designbot/GeistMono.ttf" \
+ && curl -fsSL -o "/usr/local/share/fonts/neatcontent/GeistMono.ttf" \
       "https://raw.githubusercontent.com/google/fonts/main/ofl/geistmono/GeistMono%5Bwght%5D.ttf" \
  && fc-cache -f \
  && rm -rf /var/lib/apt/lists/*
@@ -28,22 +28,22 @@ COPY vendor/facet /usr/local/bin/facet
 RUN chmod 0755 /usr/local/bin/facet && /usr/local/bin/facet --version
 
 # Listener.
-COPY requirements.txt /opt/designbot/requirements.txt
-RUN python3 -m venv /opt/designbot/venv \
- && /opt/designbot/venv/bin/pip install --no-cache-dir -r /opt/designbot/requirements.txt
-COPY designbot /opt/designbot/designbot
+COPY requirements.txt /opt/neatcontent/requirements.txt
+RUN python3 -m venv /opt/neatcontent/venv \
+ && /opt/neatcontent/venv/bin/pip install --no-cache-dir -r /opt/neatcontent/requirements.txt
+COPY neatcontent /opt/neatcontent/neatcontent
 COPY library/designs.py /usr/local/bin/designs
 COPY library/step.py /usr/local/bin/step
 COPY library/dev_signin.py /usr/local/bin/dev-signin
 COPY library/qat_up.py /usr/local/bin/qat-up
 COPY library/app_code.py /usr/local/bin/app-code
-COPY library/require_step.py /opt/designbot/require_step.py
-COPY boot/claude-settings.json /opt/designbot/claude-settings.json
-COPY boot /opt/designbot/boot
-COPY skill /opt/designbot/skill
-COPY skills /opt/designbot/skills
-RUN chmod 0755 /opt/designbot/boot/*.sh /usr/local/bin/designs /usr/local/bin/step /usr/local/bin/dev-signin /usr/local/bin/qat-up /usr/local/bin/app-code && chmod -R a+rX /opt/designbot \
- && chmod 0755 /opt/designbot/skills/facet-kit/scripts/fk /opt/designbot/skills/neat-soft/scripts/*.sh \
- && ln -sf /opt/designbot/skills/facet-kit/scripts/fk /usr/local/bin/fk
+COPY library/require_step.py /opt/neatcontent/require_step.py
+COPY boot/claude-settings.json /opt/neatcontent/claude-settings.json
+COPY boot /opt/neatcontent/boot
+COPY skill /opt/neatcontent/skill
+COPY skills /opt/neatcontent/skills
+RUN chmod 0755 /opt/neatcontent/boot/*.sh /usr/local/bin/designs /usr/local/bin/step /usr/local/bin/dev-signin /usr/local/bin/qat-up /usr/local/bin/app-code && chmod -R a+rX /opt/neatcontent \
+ && chmod 0755 /opt/neatcontent/skills/facet-kit/scripts/fk /opt/neatcontent/skills/neat-soft/scripts/*.sh \
+ && ln -sf /opt/neatcontent/skills/facet-kit/scripts/fk /usr/local/bin/fk
 
 USER node

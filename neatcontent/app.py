@@ -2,7 +2,7 @@
 design job with the whole thread as context -> thread reply with PNG/PDF.
 
 Env (set on the instance, never printed): SLACK_BOT_TOKEN, SLACK_APP_TOKEN,
-DESIGNBOT_ALLOWED_USERS: unset, empty or "*" means anyone in the workspace; otherwise
+NEATCONTENT_ALLOWED_USERS: unset, empty or "*" means anyone in the workspace; otherwise
 comma-separated Slack user IDs.
 """
 from __future__ import annotations
@@ -20,7 +20,7 @@ from pathlib import Path
 
 from . import choices, jobs, progress, slackui
 
-log = logging.getLogger("designbot")
+log = logging.getLogger("neatcontent")
 
 QUEUED = "Queued. {n} ahead of this one."
 NOT_ALLOWED = "Sorry, I only take design requests from approved people for now."
@@ -33,7 +33,7 @@ MAX_CONTEXT_CHARS = 30000
 
 def allowed_users() -> set[str] | None:
     """None means anyone."""
-    raw = os.environ.get("DESIGNBOT_ALLOWED_USERS", "").strip()
+    raw = os.environ.get("NEATCONTENT_ALLOWED_USERS", "").strip()
     if raw in ("", "*"):
         return None
     return {u.strip() for u in raw.split(",") if u.strip()}
@@ -202,7 +202,7 @@ class Bot:
         for m in messages:
             if job.ts and float(m.get("ts", 0)) > float(job.ts):
                 break
-            who = "designbot (you)" if m.get("bot_id") and m.get("user") in (self.me, None) else self.name_of(m.get("user", ""))
+            who = "neatcontent (you)" if m.get("bot_id") and m.get("user") in (self.me, None) else self.name_of(m.get("user", ""))
             text = self.readable(m.get("text", "")).strip()
             files = []
             for f in m.get("files", []) or []:
@@ -377,12 +377,12 @@ def main() -> None:
 
     import re as _re
 
-    @app.action(_re.compile(r"^designbot_choice"))
+    @app.action(_re.compile(r"^neatcontent_choice"))
     def choice(ack, body):
         ack()
         bot.on_choice(body)
 
-    @app.action("designbot_feedback")
+    @app.action("neatcontent_feedback")
     def feedback(ack, body):
         ack()
         bot.on_feedback(body)
@@ -391,7 +391,7 @@ def main() -> None:
     if resumed:
         log.info("picked up %d job(s) from before the restart", resumed)
     threading.Thread(target=bot.worker, daemon=True, name="jobs").start()
-    log.info("design bot connecting over Socket Mode")
+    log.info("neat-content bot connecting over Socket Mode")
     SocketModeHandler(app, os.environ["SLACK_APP_TOKEN"]).start()
 
 

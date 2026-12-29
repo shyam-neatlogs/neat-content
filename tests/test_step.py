@@ -12,7 +12,7 @@ sys.path.insert(0, str(ROOT / "library"))
 sys.path.insert(0, str(ROOT))
 import require_step  # noqa: E402
 import step  # noqa: E402
-from designbot import progress  # noqa: E402
+from neatcontent import progress  # noqa: E402
 
 
 def hook(command):
@@ -43,7 +43,7 @@ class StepTests(unittest.TestCase):
     def test_step_records_and_progress_renders_the_tree(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "p.jsonl"
-            env = {**os.environ, "DESIGNBOT_PROGRESS": str(path)}
+            env = {**os.environ, "NEATCONTENT_PROGRESS": str(path)}
             run = lambda meso, micro, *cmd: subprocess.run(
                 [sys.executable, str(ROOT / "library/step.py"), "--macro", "Draw button states",
                  "--meso", meso, "--micro", micro, "--", *cmd], env=env, capture_output=True, text=True)

@@ -2,7 +2,7 @@
 # Then: Basic Information -> App-Level Tokens -> generate one with scope connections:write (xapp-...).
 # Install (or reinstall) to workspace -> Bot User OAuth Token (xoxb-...).
 display_information:
-  name: designbot
+  name: neatcontent
   description: Designs in Facet from a Slack mention or DM and replies with PNG or PDF.
   background_color: "#111114"
 features:
@@ -11,7 +11,7 @@ features:
     messages_tab_enabled: true
     messages_tab_read_only_enabled: false
   bot_user:
-    display_name: designbot
+    display_name: neatcontent
     always_online: true
 oauth_config:
   scopes:
