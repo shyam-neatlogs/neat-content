@@ -88,17 +88,61 @@ def save(file, data):
     tmp.replace(file)
 
 
-def cached(file, prompt, request, judging=False):
+def response(file, prompt, request):
     fingerprint = hashlib.sha256((MODEL + "\n" + prompt).encode()).hexdigest()
     if file.is_file():
         data = json.loads(file.read_text())
         if not isinstance(data, dict) or data.get("input") != fingerprint:
             raise ValueError("Input changed or cache predates input tracking. Use a fresh directory.")
-        return validate(data["rows"], judging)
+        return data["rows"]
     rows = request(prompt)
-    result = validate(rows, judging)
     save(file, {"input": fingerprint, "rows": rows})
-    return result
+    return rows
+
+
+def cached(file, prompt, request, judging=False):
+    def checked(text):
+        rows = request(text)
+        validate(rows, judging)
+        return rows
+
+    return validate(response(file, prompt, checked), judging)
+
+
+def recorded(folder, platform, request):
+    stages = iter(["angles", "edited"])
+
+    def logged(prompt):
+        return response(folder / f"{platform}-{next(stages)}.json", prompt, request)
+
+    return logged
+
+
+def edit(folder, request, polish=False, platforms=("x", "linkedin")):
+    from neatcontent.editorial import compose
+
+    voice = {
+        "reader": "engineers",
+        "work": "agent reliability",
+        "example": "I check what the tool actually did.",
+        "task": "One practical test in every post. Keep simulations explicit. No invented facts.",
+        "preferences": "Open X posts with a question. Lowercase, under 265 characters. On LinkedIn use first person and sentence case, under 100 words.",
+    }
+    for platform in platforms:
+        tasks = [t for t in cases() if t["platform"] == platform]
+        results = compose(tasks, voice, recorded(folder, platform, Client("", 0) if polish else request))
+        if polish:
+            from neatcontent.editorial import finish
+
+            results = finish(
+                tasks,
+                voice,
+                results,
+                lambda prompt, platform=platform: response(folder / f"{platform}-copy.json", prompt, request),
+            )
+        suffix = "polished" if polish else "final"
+        save(folder / f"{platform}-{suffix}.json", list(results.values()))
+        print(platform, len(results), "edited", flush=True)
 
 
 def write(folder, request):
@@ -217,23 +261,112 @@ def review(folder, source):
     (folder / "writers.html").write_text(page)
 
 
+def fresh_briefs():
+    """Unseen fictional events. Vary perspective while holding evidence constant."""
+    events = [
+        "In a simulated call the customer corrected Tuesday to Thursday. The agent read back Thursday. The calendar still said Tuesday.",
+        "In a mock checkout the first order succeeded but the confirmation timed out. The shopper tried again. Two orders appeared.",
+        "In a simulated support handoff, the agent summarized the complaint accurately but left out the customer's request to stop calling.",
+        "In a mock interview scheduler, declining one slot cancelled every remaining option.",
+        "In a simulation the assistant correctly translated the words of a recipe but left an oven temperature in Fahrenheit labelled as Celsius.",
+    ]
+    authors = [
+        {
+            "audience": "engineers who build agents",
+            "sample": "i'd run it twice. count the rows.",
+            "perspective": "I want a tiny experiment I can rerun. Point to the thing I can inspect. Use lowercase. Prefer statements.",
+        },
+        {
+            "audience": "support leads who design customer experiences",
+            "sample": "The customer has already told us once. Why ask again?",
+            "perspective": "I care about the exact moment a customer loses control. Use sentence case and plain, conversational words. Skip engineering advice.",
+        },
+    ]
+    tasks = [
+        {"id": 2 * i + j + 1, "brief": event, "platform": "x", "author": author}
+        for i, event in enumerate(events)
+        for j, author in enumerate(authors)
+    ]
+    tasks.append({"id": 11, "platform": "x", "brief": "Write about our incredible launch.", "author": authors[0]})
+    return tasks
+
+
+def fresh(folder, request):
+    from neatcontent.editorial import compose
+
+    tasks = fresh_briefs()
+    results = compose(
+        tasks,
+        {
+            "instructions": "Follow ONLY the author attached to each item. Each is a different writer. X maximum 280 characters. Let the observation carry the piece. Use natural line breaks where helpful. No fixed structure."
+        },
+        recorded(folder, "fresh", request),
+    )
+    save(folder / "fresh-final.json", list(results.values()))
+
+
+def compare_edits(folder, source):
+    """Freeze the previous and current drafts for paired human and model reviews."""
+    from neatcontent.editorial import parse
+    from scripts.review_drafts import sheet
+
+    original = validate(json.loads((source / "carbon-personal.json").read_text())["rows"])
+    revised = {}
+    for platform in ("x", "linkedin"):
+        tasks = [t for t in cases() if t["platform"] == platform]
+        rows = json.loads((folder / f"{platform}-polished.json").read_text())
+        revised.update(parse(rows, tasks, True))
+    if any(row["choice"] == "ask" for row in revised.values()):
+        raise ValueError("Record clarifications separately. No incomplete draft comparison.")
+    target = folder / "comparison"
+    target.mkdir(exist_ok=True)
+    items = []
+    for task in cases():
+        i = task["id"]
+        drafts = [original[i]["text"], revised[i]["text"]]
+        for arm, text in zip(ARMS, drafts, strict=True):
+            save(target / f"{i}-{arm}.json", dict(task, arm=arm, text=text))
+        items.append([task["platform"], task["brief"], *drafts])
+    page = (
+        sheet(items)
+        .replace("With preference ", "New writer ")
+        .replace("Without ", "Earlier writer ")
+        .replace(
+            "The preferences were question openings for X and first person on LinkedIn.",
+            "Both versions use Carbon, the same fictional author and the same preferences.",
+        )
+        .replace(
+            "Write for engineers testing agents.",
+            "Write for engineers testing agents. Open X with a question. Use first person on LinkedIn.",
+        )
+    )
+    (folder / "compare.html").write_text(page)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("mode", choices=["write", "judge", "review"])
+    parser.add_argument("mode", choices=["write", "judge", "review", "edit", "polish", "compare", "fresh"])
     parser.add_argument("folder", type=Path)
-    parser.add_argument("--max-calls", type=int, choices=[0, 1, 2], default=0)
+    parser.add_argument("--max-calls", type=int, choices=range(5), default=0)
     parser.add_argument(
         "--source",
         type=Path,
         default=ROOT / "data" / "quality01",
-        help="Synthetic Claude pilot directory to judge",
+        help="Synthetic pilot directory for judge/review, or the earlier Carbon write directory for compare",
     )
+    parser.add_argument("--platform", choices=["x", "linkedin"])
     args = parser.parse_args()
     args.folder.mkdir(parents=True, exist_ok=True)
+    if args.mode == "compare":
+        return compare_edits(args.folder, args.source)
     if args.mode == "review":
         return review(args.folder, args.source)
     request = Client(os.environ.get("GEMINI_KEY", ""), args.max_calls)
-    if args.mode == "write":
+    if args.mode == "fresh":
+        return fresh(args.folder, request)
+    if args.mode in ("edit", "polish"):
+        edit(args.folder, request, args.mode == "polish", [args.platform] if args.platform else ("x", "linkedin"))
+    elif args.mode == "write":
         write(args.folder, request)
     else:
         judge(args.folder, args.source, request)

@@ -170,7 +170,10 @@ When revising, compare the requester’s corrections with the previous draft. Fo
 a style correction, put an optional voice_hint object in the same reply.json,
 for example {"voice_hint":{"style":"question","evidence":"open with a question"}}.
 Use exactly one label from failure, question, first_person, no_hashtags, no_emoji,
-plain, short, lowercase. Evidence must be an exact phrase from the current
+plain, short, lowercase, detail (protect the exact verification step), education
+(avoid product promotion), tradeoff, example, uncertainty or reader (make the
+impact clear). Compare the last edit to the earlier drafts. Prefer an editorial
+reason over a formatting habit when the user explicitly supplied both. Evidence must be an exact phrase from the current
 requester’s latest correction. Skip facts, quotes from others, temporary changes,
 ambiguous feedback and preferences that belong in the explicit remember flow.
 The bot asks privately on approval. Never promise that approval alone teaches a rule.
@@ -189,3 +192,10 @@ your suggestion, phrase it as a test to try. Never imply the team ran it.
 When a question is requested, put the concrete failure in the question.
 If space is tight, trim the setup first. Recheck that a stale result or a
 success message alone could not pass the proposed test.
+
+When lint reports unverified-routine, check the author's own words. Describe
+an experiment as a suggestion if the person never said they run it. For
+missing-qualification preserve simulated or hypothetical framing. For
+copied-passage cut the recap while keeping the author's exact quotes and
+the detail that makes the claim testable. A possible explanation belongs
+in the proposed check unless the source confirms it.

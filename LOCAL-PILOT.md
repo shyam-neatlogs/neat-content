@@ -108,3 +108,48 @@ Each check runs every 15 minutes on weekdays during 09:00–18:00 in `NEATCONTEN
 An operator must first provision a private route to the existing loopback MCP service and distribute separate revocable personal tokens. Only use a trusted team endpoint. Run `python3 scripts/team_client.py --user YOUR_SLACK_ID --check` with the approved local tunnel, or pass `--endpoint https://approved-private-host/mcp`. Paste the personal token at the hidden prompt. The client checks identity and rejects redirects or a mismatched account. Omit `--check` to open the Claude Code client project. Keep tokens off the command line, out of Git and away from untrusted projects. The launcher does not provision infrastructure or change the VM.
 
 Repeated preferences are counted once per thread and format. A conflicting question-first or failure-first preference explains what will change before Remember. Undo restores the prior choice. These are profile updates. They do not retrain the model.
+
+## Editorial pilot
+
+The existing Slack worker uses the shared writing instructions when `NEATCONTENT_ENGINE=1` is set. It explores alternatives inside the existing Claude job. The Gemini runner below makes two separate requests. The worker does not silently forward Slack conversations to Google. The live bot needs a separate coordinated deployment.
+
+### Teach the pilot about yourself
+
+DM the pilot one line at a time. The examples below are fictional.
+
+```text
+My work: scheduling reliability | I look at what the calendar saved.
+My expertise: testing voice agents
+My audience: engineers building scheduling tools
+My perspective: A confirmation should describe what was actually saved.
+```
+
+Each entry requires Remember. The newest audience wins. Expertise and perspective entries are ranked by the overlap with the topic. Use `my voice` and `my voice 2` to inspect older entries or undo one. Store only public-safe details. Approved context guides the angle. Each post still needs its own source facts.
+
+During revision, try “keep the technical detail”, “remove the product pitch”, “show the tradeoff”, “use a concrete example” or “keep the caveat”. Approval can lead to a private suggestion with the platform and format. The pilot also looks for a question changed into a statement or a draft of at least 30 words shortened by at least 40% in two separate approved threads. These are heuristics. They can miss a nuanced correction. It records only a pattern label and scope for this counter. Existing thread and draft history still follows the bot’s normal storage rules. A repeated pattern alone never commits a preference. Use Skip for a one-off edit. A previously skipped automatic pattern is not offered again.
+
+### Write one piece locally
+
+From this checkout with the pilot Python environment active, preview which inputs would go to Google.
+
+```sh
+python scripts/draft.py x 'In a simulated search a deleted page was cited. For the proposed check wait for index sync.' --preserve 'wait for index sync'
+```
+
+The preview runs offline. To opt into using reviewed context, append `--reviewed "$PERSONA_FOLDER/reviewed.json"` to the preview. Inspect every field. This reads just the selected file. It does not load the mailbox, published archive or Slack history. Keep private data out. For a public-safe run set GEMINI_KEY in the environment and explicitly add `--send-to-gemini` to the same command. Use `-` in place of the brief for stdin. Supported platforms are x, linkedin and blog. Use `--kind reply` or `--kind quote` when appropriate.
+
+The runner requests two alternative drafts, checks for repeated openings, qualification loss and other mechanical issues, and asks for an edited choice or clarification. It rejects invalid results, missing required wording, new numeric literals, missing simulation qualifiers and house-rule errors in the final draft. It cannot prove natural-language claims. Review timing, quantities and first-person statements. If a suggested experiment is phrased like something you have already done, confirm it or edit to “I’d try…”. The runner never posts.
+
+### Reproduce the writing comparison
+
+For a fresh run, first create the earlier baseline with the `write` command in the Carbon section. The following example uses its directory `data/benchmark`. In this workspace the previous baseline was saved in `data/carbon-replay` and the new run in `data/editorial01`. The commands show maximum external calls per stage. Omit every `--max-calls` for offline replay with existing matching files. A failed or rejected result requires review before starting a new folder.
+
+```sh
+python scripts/carbon_bench.py edit data/editorial --max-calls 4
+python scripts/carbon_bench.py polish data/editorial --max-calls 2
+python scripts/carbon_bench.py compare data/editorial --source data/benchmark
+python scripts/carbon_bench.py judge data/editorial --source data/editorial/comparison --max-calls 2
+python scripts/carbon_bench.py fresh data/editorial --max-calls 2
+```
+
+The extra edit applies only to groups with at least four drafts where at least 80% fall close to the median character count and at least 80% share a line count. A short draft alone cannot trigger it. The same-model judge sees both orders. In this comparison `personal` in votes.json is the new workflow, `baseline` is the earlier personalized writer. Use compare.html for human review. The fresh trial covers five new fictional events in two perspectives and one vague request. Model preferences are a regression signal. A real author still needs to judge their own unseen work.

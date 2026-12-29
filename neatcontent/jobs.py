@@ -131,6 +131,10 @@ def persona_dir(home: Path, user: str) -> Path | None:
 
 def build_prompt(ask: str, run: int, context: str = "", quiet: bool = False, requester: str = "",
                  user: str = "", persona: Path | None = None) -> str:
+    guidance = ""
+    if os.environ.get("NEATCONTENT_ENGINE") == "1" and not FILM_ASK.search(ask):
+        from .editorial import CONTRACT, CRAFT
+        guidance = "\n\n" + CONTRACT + "\nFor social drafts only, edit once before delivery. " + CRAFT
     thread = (f"The Slack thread so far (oldest first; read it all, it is part of the request):\n\n{context}\n\n"
               if context else "")
     voice = (f"A personal voice is set up for them in {persona}: load it with the voice command before "
@@ -150,7 +154,7 @@ def build_prompt(ask: str, run: int, context: str = "", quiet: bool = False, req
         "Your final message is posted in the thread as Markdown. When you offer options (reply.json), your "
         "message is one short line, because people see the options as buttons. "
         "Everything people see (the reply and the three intents) speaks about the writing only: never "
-        "mention tools, files, paths, commands, skills or warnings."
+        "mention tools, files, paths, commands, skills or warnings." + guidance
     )
 
 

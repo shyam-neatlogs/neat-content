@@ -388,3 +388,105 @@ class EngineTests(unittest.TestCase):
         self.assertEqual(len(cards), 2)
         self.assertIn("2 separate threads", str(cards[-1]))
         self.assertNotIn("Avoid hashtags", self.context())
+
+    def test_reviewed_personal_context_requires_explicit_owner_and_supports_undo(self):
+        self.send("My audience: data engineers", channel="C1")
+        self.assertNotIn("data engineers", str(self.client.calls))
+        self.send("My audience: data engineers")
+        self.assertNotIn("data engineers", self.context())
+        self.press("neatcontent_learn_accept")
+        self.assertIn("data engineers", self.context())
+        self.assertNotIn("data engineers", self.context(user="U2"))
+        self.send("My audience: infrastructure engineers")
+        self.press("neatcontent_learn_accept")
+        self.assertNotIn("data engineers", self.context())
+        self.press("neatcontent_learn_revert")
+        self.assertIn("data engineers", self.context())
+        self.send("My perspective: Compare saved state to what the user asked for.")
+        self.press("neatcontent_learn_accept")
+        self.assertIn("Compare saved state", self.context())
+        self.assertNotIn("Compare saved state", self.context(user="U2"))
+
+    def test_learn_editorial_intent_from_discussion_with_scoped_confirmation(self):
+        self.send("Draft an X post about bookings")
+        self.send("Remove the product pitch. I want engineers to learn something.")
+        self.send("Keep the technical detail about the booking id")
+        self.send("Use a question just this once")
+        self.press(feedback.APPROVE)
+        cards = [str(kw) for k, kw in self.client.calls if k == "post" and "neatcontent_learn_accept" in str(kw)]
+        self.assertEqual(len(cards), 2)
+        self.assertIn("product promotion", str(cards))
+        self.assertIn("verification step", str(cards))
+        self.assertNotIn("booking id", str(cards))
+        self.assertNotIn("product promotion", self.context())
+        self.press("neatcontent_learn_accept")
+        self.assertIn("verification step", self.context())
+        self.assertNotIn("verification step", self.context(platform="linkedin"))
+        self.assertNotIn("verification step", self.context(kind="reply"))
+
+    def test_private_evidence_inference_rejects_temporary_and_negated_feedback(self):
+        from neatcontent import engine
+
+        hint = {"style": "detail", "evidence": "technical detail"}
+        for text in (
+            "Don't keep the technical detail",
+            "Just today, keep the technical detail",
+            "A teammate asked for technical detail",
+            "Could we skip the technical detail for this one?",
+        ):
+            self.assertEqual(engine.infer(text, hint), "")
+        self.assertIn("verification step", engine.infer("Keep the technical detail", hint))
+
+    def test_explicit_context_rejects_private_data(self):
+        self.send("My audience: person@example.com")
+        self.assertNotIn("person@example.com", str(self.client.calls))
+        self.assertFalse(self.bot.runner.seen)
+
+    def test_repeated_edits_propose_a_habit_without_replaying_drafts(self):
+        def revise(thread, base, ask):
+            self.bot.runner = writer(
+                ["Can a sandbox fail?\n\nPrivateWord changed.", "PrivateWord changed in a sandbox."]
+            )
+            for i, text in enumerate(("write a post", ask)):
+                self.bot.on_mention(
+                    {"user": "U1", "channel": "D1", "thread_ts": thread, "ts": f"{base}.{i + 1}", "text": text}
+                )
+                self.bot.work_one()
+            for _ in range(2):
+                self.bot.learn_from_approval("U1", "A", "D1", thread, f"D1:{base}.2")
+
+        def proposals():
+            return [
+                str(kw) for k, kw in self.client.calls if k == "post" and "neatcontent_learn_accept" in str(kw)
+            ]
+
+        revise("301.1", 301, "Rewrite the hook for this one")
+        revise("302.1", 302, "Try a different opener")
+        self.assertEqual(proposals(), [])
+        revise("303.1", 303, "Rewrite the hook")
+        cards = proposals()
+        self.assertEqual(len(cards), 1)
+        self.assertIn("2 separate", cards[0])
+        self.assertNotIn("PrivateWord", cards[0])
+        self.assertNotIn("statement", self.context())
+        self.press("neatcontent_learn_accept")
+        self.assertIn("statement", self.context())
+        self.assertNotIn("statement", self.context(user="U2"))
+        self.assertNotIn("statement", self.context(kind="reply"))
+        learn.forget(self.bot, "U1")
+        self.assertFalse(self.bot.store.rows("select * from edit_patterns where user='U1'"))
+
+    def test_can_reach_and_undo_old_reviewed_memories(self):
+        for i in range(9):
+            self.send(f"My expertise: Field {i}")
+            self.press("neatcontent_learn_accept")
+        self.client.calls.clear()
+        self.send("my voice")
+        self.assertIn("my voice 2", str(self.client.calls))
+        self.client.calls.clear()
+        self.send("my voice 2")
+        self.assertIn("Field 0", str(self.client.calls))
+        self.press("neatcontent_learn_revert")
+        from neatcontent import engine
+
+        self.assertNotIn("Field 0", str(engine.entries(self.bot, "U1")))

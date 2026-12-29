@@ -24,6 +24,9 @@ create table if not exists writing_turns (
  id integer primary key, user text, channel text, thread text, job text,
  parent text, format text, complete integer, suggestion text,
  unique(user,channel,thread,job));
+create table if not exists edit_patterns (
+ user text, channel text, thread text, platform text, format text, habit text,
+ primary key(user,channel,thread,platform,format,habit));
 create table if not exists voice_reviews (
  id integer primary key autoincrement, user text, source text, created real,
  payload text, status text, unique(user,source));
@@ -31,6 +34,7 @@ create table if not exists voice_reviews (
 HELP = (
     "No posts yet? Send me a DM with 'My work: what I do | one sentence in my own words'. "
     "Use a topic safe to share. I'll show you the exact memory before saving it. "
+    "You can also share My audience: who you write for, My expertise: topics you know, or My perspective: a belief in your own words. "
     "You can also DM 'my voice' to manage it."
 )
 
@@ -46,20 +50,23 @@ def init(store):
     store.add_column("voice_reviews", "accepted", "real")
 
 
-def work_entry(work, example):
+def validate_background(*values):
     if not all(
-        isinstance(s, str) and s.strip() and len(s) <= 300 and choices.rule_text(s) == s.strip()
-        for s in (work, example)
+        isinstance(s, str) and s.strip() and len(s) <= 300 and choices.rule_text(s) == s.strip() for s in values
     ):
         raise ValueError("Give a topic and your own sentence, one line each, up to 300 characters each.")
-    if re.search(
-        r"(?i)https?://|\b(?:api[_ -]?key|password|bearer|token)\b|[\w.+-]+@[\w.-]+\.", work + " " + example
-    ):
+    if re.search(r"(?i)https?://|\b(?:api[_ -]?key|password|bearer|token)\b|[\w.+-]+@[\w.-]+\.", " ".join(values)):
         raise ValueError("Remove links, email addresses and credentials. Use a short public-safe summary.")
+
+
+def work_entry(work, example):
+    validate_background(work, example)
     return {"work": work.strip(), "example": example.strip()}
 
 
 def label(item):
+    if "dimension" in item:
+        return f"Your {item['dimension']} · {item['value']}"
     if "work" in item:
         return f"Work topic · {item['work']}\nYour writing sample · {item['example']}"
     return f"{item['platform']} · {item['kind']} · {item['style']}"
@@ -79,9 +86,14 @@ def current_memory(rows):
     """Most recently accepted opening wins for each format. Keep older choices for undo."""
     result = []
     opening = set()
+    audience_saved = False
     for item in rows:
+        if item.get("dimension") == "audience":
+            if audience_saved:
+                continue
+            audience_saved = True
         key = (item.get("platform"), item.get("kind"))
-        if item.get("style") in ("Lead with the failure", "Open with a question"):
+        if item.get("style") in ("Lead with the failure", "Open with a question", STATEMENT):
             if key in opening:
                 continue
             opening.add(key)
@@ -171,10 +183,22 @@ def on_message(bot, user, channel, ts, text):
     from .learn import section
 
     match = re.fullmatch(r"my work\s*:\s*(.*)", text, re.IGNORECASE | re.DOTALL)
-    if not match and text.lower() != "my voice":
+    context = re.fullmatch(r"my (audience|expertise|perspective)\s*:\s*(.*)", text, re.IGNORECASE | re.DOTALL)
+    page = re.fullmatch(r"my voice(?: +([1-9][0-9]{0,5}))?", text, re.IGNORECASE)
+    if not match and not context and not page:
         return False
     if not channel.startswith("D") and channel != "CLI":
         bot.whisper(channel, ts, user, "Please DM me for private voice setup.")
+    elif context:
+        dimension, value = context[1].lower(), context[2].strip()
+        try:
+            validate_background(value)
+        except ValueError:
+            bot.client.chat_postMessage(
+                channel=user, text="Give one short public-safe line. Leave out links, contacts and credentials."
+            )
+        else:
+            propose(bot, user, {"dimension": dimension, "value": value}, f"context:{channel}:{ts}")
     elif match:
         work, _, example = match[1].partition("|")
         try:
@@ -185,8 +209,11 @@ def on_message(bot, user, channel, ts, text):
             propose(bot, user, item, f"work:{channel}:{ts}")
     else:
         saved = entries(bot, user)
-        bot.client.chat_postMessage(channel=user, text=f"{len(saved)} reviewed updates. {HELP}")
-        for ident, item in saved[:8]:
+        number = int(page[1] or "1")
+        offset = (number - 1) * 8
+        more = f" Send my voice {number + 1} to see older updates." if len(saved) > offset + 8 else ""
+        bot.client.chat_postMessage(channel=user, text=f"{len(saved)} reviewed updates. {HELP}{more}")
+        for ident, item in saved[offset : offset + 8]:
             bot.client.chat_postMessage(
                 channel=user, text="Saved voice update", blocks=[section(label(item)), actions(user, ident, True)]
             )
@@ -201,6 +228,37 @@ ONCE = re.compile(
     r"\b(?:just (?:for )?(?:now|today|here)|this (?:one|time|post|draft|version)|only here|for now|once)\b",
     re.IGNORECASE,
 )
+# Editorial intent is scoped to the author's correction. No verbatim draft or opinion
+# is promoted from a discussion. These labels are proposals until the owner accepts.
+INTENTS = {
+    "detail": (
+        "Preserve the concrete verification step and what would make it fail",
+        r"(?:keep|preserve|include|show|retain|add) (?:the )?(?:technical detail|technical specifics|verification step|actual check|exact test)",
+    ),
+    "education": (
+        "Teach the reader without product promotion",
+        r"(?:remove|drop|skip|cut|avoid|lose) (?:the )?(?:product pitch|product plug|sales pitch|product promotion|pitch|promo)",
+    ),
+    "tradeoff": (
+        "Explain the tradeoff behind a decision, including what was given up",
+        r"(?:show|explain|include|keep|name) (?:the )?trade[- ]?offs?",
+    ),
+    "example": (
+        "Ground the point in a concrete example before generalizing",
+        r"(?:use|show|give|include|add) (?:me )?(?:an? |the )?(?:concrete|specific|real|worked) example",
+    ),
+    "uncertainty": (
+        "State the limits of the evidence and preserve uncertainty",
+        r"(?:keep|include|explain|preserve) (?:the )?(?:caveats?|limitations?|uncertainty|qualifications?)",
+    ),
+    "reader": (
+        "Explain the consequence for the reader and what they can do next",
+        r"(?:show|tell|explain) (?:me )?(?:what (?:this|it) means for (?:the )?reader|why (?:the )?reader should care)",
+    ),
+}
+REQUEST = re.compile(r"^(?:please |can you |could you |i prefer (?:to )?|i want (?:you )?to )?", re.IGNORECASE)
+
+
 # Only suggest writing preferences, never turn arbitrary user text into a standing instruction.
 STYLE = [
     (r"(?:lead|start|open) with (?:the )?(?:failure|bug|problem|what broke)", "Lead with the failure"),
@@ -245,13 +303,27 @@ def infer(ask, hint):
         return "reset"
     if ONCE.search(ask):
         return ""
+    correction = REQUEST.sub("", ask.strip().lower(), count=1)
+    for lesson, pattern in INTENTS.values():
+        if re.match(pattern + r"\b", correction):
+            return lesson
     direct = style(ask)
     if direct or not isinstance(hint, dict):
         return direct
     evidence = hint.get("evidence")
     if not isinstance(evidence, str) or len(evidence.strip()) < 6 or evidence not in ask:
         return ""
-    return HINTS.get(str(hint.get("style")), "")
+    code = str(hint.get("style"))
+    if code in INTENTS:
+        if re.search(r"\b(?:don['’]t|ignore|except|without|unless|skip|do not)\b", correction):
+            return ""
+        # Only infer a less literal paraphrase from a direct editorial request.
+        if re.match(
+            r"^(?:keep|preserve|include|show|retain|add|explain|cut|remove|drop|give|avoid|use)\b", correction
+        ):
+            return INTENTS[code][0]
+        return ""
+    return HINTS.get(code, "")
 
 
 def record(bot, job, key, result, complete=True, hint=None):
@@ -293,6 +365,39 @@ def record(bot, job, key, result, complete=True, hint=None):
     )
 
 
+STATEMENT = "Prefer a statement over a question in the first line"
+
+
+def measure(bot, user, channel, thread, platform, kind, before, after):
+    """Record the direction of an edit once per thread. Never store prose here."""
+
+    def question(t):
+        return bool(re.match(r"^[^.!?\n]*\?", t.strip()))
+
+    if question(before) and not question(after):
+        habit = STATEMENT
+    elif len(before.split()) >= 30 and len(after.split()) <= len(before.split()) * 0.6:
+        habit = "Prefer shorter drafts with one central idea"
+    else:
+        return
+    with bot.lock:
+        scope = (user, channel, thread, platform, kind, habit)
+        bot.store.run(lambda db: db.execute("insert or ignore into edit_patterns values(?,?,?,?,?,?)", scope))
+        n = bot.store.rows(
+            "select count(*) n from edit_patterns where user=? and platform=? and format=? and habit=?",
+            user,
+            platform,
+            kind,
+            habit,
+        )[0]["n"]
+        if n < 2:
+            return
+        source = f"pattern:{platform}:{kind}:{habit}"
+        item = {"platform": platform, "kind": kind, "style": habit}
+        why = f"Your approved edits showed this change in {n} separate threads. Is it a preference?"
+    propose(bot, user, item, source, why)
+
+
 def review(bot, user, channel, thread, key):
     scope = (user, channel, thread)
     rows = bot.store.rows("select * from writing_turns where user=? and channel=? and thread=?", *scope)
@@ -307,7 +412,9 @@ def review(bot, user, channel, thread, key):
         cursor = turn["parent"]
     if len(chain) < 2:
         return
-    drafts = {(d["job"], d["platform"]): d["body"] for d in bot.store.drafts(*scope)}
+    saved = bot.store.drafts(*scope)
+    drafts = {(d["job"], d["platform"]): d["body"] for d in saved}
+    asks = {d["job"]: d["ask"] for d in saved}
     for platform in PLATFORMS:
         if (key, platform) not in drafts:
             continue
@@ -328,6 +435,16 @@ def review(bot, user, channel, thread, key):
             if target and turn["suggestion"] and turn["suggestion"] not in lessons:
                 lessons.insert(0, turn["suggestion"])
         if not lessons:
+            # A revision of another platform, a retraction, a one-off instruction
+            # or a missing turn is not evidence for an inferred preference.
+            if all(
+                t["job"] in asks
+                and not ONCE.search(asks[t["job"]])
+                and not t["suggestion"]
+                and [p for p in PLATFORMS if (t["job"], p) in drafts] == [platform]
+                for t in edits
+            ):
+                measure(bot, user, channel, thread, platform, chain[-1]["format"], versions[0][1], versions[-1][1])
             continue
         counts = " → ".join(str(len(text.split())) for _, text in versions[-8:])
         revisions = "1 revision" if len(edits) == 1 else f"{len(edits)} revisions"
