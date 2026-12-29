@@ -46,6 +46,7 @@ class Live(unittest.TestCase):
         hold, second = threading.Event(), threading.Event()
 
         def work(i):
+            filmkit.SENDING.tell()  # what call() does when a request really goes out
             if i == 0:
                 hold.wait(5)
             else:
@@ -68,6 +69,16 @@ class Live(unittest.TestCase):
         watch.finish("Drawn")
         self.assertIn("Drawn", text(client.edits[-1]["blocks"]))
         self.assertNotIn("sent to a model", text(client.edits[-1]["blocks"]))
+
+    def test_what_was_there_already_is_never_said_to_be_sent(self):
+        client = Client()
+        watch = live.Message(client, "C", "1", "Fixing", ["Pictures", "Sounds"], every=60)
+        watch.step(0)
+        self.assertEqual(filmkit.gather(lambda i: i, [1, 2], watch, lambda i: f"{i} s  shot", "a model", had={0: 9}), {0: 9, 1: 1, 2: 2})
+        watch.step(1)
+        seen = text(watch.blocks())
+        self.assertNotIn("sent to", seen)
+        self.assertIn("Pictures   _kept from before_", seen)
 
     def test_it_redraws_by_itself_and_stops_when_it_is_over(self):
         client = Client()

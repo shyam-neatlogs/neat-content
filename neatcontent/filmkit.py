@@ -20,7 +20,7 @@ import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from . import edit, jobs
+from . import edit, jobs, live
 from .kept import Kept, key
 from .live import DONE, FAILED, NOW, Watch
 
@@ -41,7 +41,12 @@ def ready() -> bool:
 
 
 # ---- one call ---------------------------------------------------------------------------------
+SENDING = threading.local()  # .tell: says that this part really goes out to a model. What is there already never does
+
+
 def call(method: str, path: str, body: dict | None = None, raw: bool = False, timeout: int = 150):
+    if method == "POST" and (tell := getattr(SENDING, "tell", None)):
+        tell()
     req = urllib.request.Request(API + path, method=method, data=json.dumps(body).encode() if body is not None else None,
                                  headers={"xi-api-key": os.environ["ELEVENLABS_API_KEY"], "Content-Type": "application/json"})
     for attempt in range(4):
@@ -261,21 +266,21 @@ def gather(work, items: list, watch: Watch, label, tool: str, workers: int = 8, 
     had = {i: v for i, v in (had or {}).items() if v}
     items = [i for i in items if i not in had]
     if had:
-        watch.part("kept", f"{len(had)} kept as {'they are' if len(had) > 1 else 'it is'}", DONE)
+        watch.part("kept", f"{len(had)} kept as {'they are' if len(had) > 1 else 'it is'}", DONE, live.KEPT)
     for i in items:
         watch.part(i, label(i))
 
     def one(i):
         head = label(i).split("  ")[0]
         watch.part(i, label(i), NOW)
-        watch.log(f"{head}: sent to {tool}")
-        begun = time.monotonic()
+        begun, sent = time.monotonic(), []
+        SENDING.tell = lambda: sent or (sent.append(1), watch.log(f"{head}: sent to {tool}"))
         for attempt in (1, 2):
             try:
                 out = work(i)
-                took = time.monotonic() - begun
-                watch.part(i, label(i), DONE)
-                watch.log(f"{head}: ready" + (f" after {took:.0f} s" if took >= 1 else ", kept from before"))
+                watch.part(i, label(i), DONE, "" if sent else live.KEPT)
+                if sent:
+                    watch.log(f"{head}: ready after {time.monotonic() - begun:.0f} s")
                 return out
             except Exception as error:  # models refuse now and then for no reason that lasts
                 log.warning("part %s, try %s: %s", i, attempt, str(error)[:300])
@@ -564,6 +569,8 @@ def make(plan: dict, folder: Path, thread: Path, voices: dict, number: int, watc
         s["effect"] = made.get(("effect", i))
     watch.step(5)
     new = edit.missing(scenes, folder)
+    if len(new) == len(scenes) > 1 and any(folder.glob("film-*.mp4")) and not any((folder / "scenes").glob("*.mp4")):
+        watch.part("first", f"This film is from before I kept finished scenes, so I put all {len(scenes)} together again, once", DONE)
     if len(new) < len(scenes):
         watch.part("kept", f"{len(scenes) - len(new)} of {len(scenes)} scenes kept as they are", DONE)
     frames = lambda done, of: watch.part("cut", "Cutting the picture", NOW, f"{done * 100 // max(of, 1)}%")
