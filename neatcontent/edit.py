@@ -193,6 +193,25 @@ window.__timelines=window.__timelines||{}; window.__timelines.main=tl;
 """
 
 
+def space_in(ink: list[bool], tall: int) -> float:
+    """The gap that tells two words from two letters on this line. Bold titles are tight and small text is loose, so the line itself
+    says it: its gaps come in two sizes, and the border is where they part."""
+    gaps, run = [], None
+    for on in ink:
+        if on:
+            gaps += [run] if run else []
+            run = 0
+        elif run is not None:
+            run += 1
+    gaps = sorted(min(g, tall * 0.5) for g in gaps)  # the far end of a card is no wider a space than any other
+    best, border = 0.0, tall * 0.16
+    for i in range(1, len(gaps)):  # the split that keeps both groups closest to their own average
+        small, big = sum(gaps[:i]) / i, sum(gaps[i:]) / (len(gaps) - i)
+        if (apart := i * (len(gaps) - i) * (big - small) ** 2) > best and big > small * 1.7:
+            best, border = apart, (gaps[i - 1] + gaps[i]) / 2
+    return max(border, 1.5)
+
+
 def whole_words(screen: Path, look: list[list[float]]) -> list[list[float]]:
     """The same places on a picture of a screen, with their left and right edges between two words: a highlight never cuts one.
 
@@ -205,14 +224,12 @@ def whole_words(screen: Path, look: list[list[float]]) -> list[list[float]]:
     pw, ph = img.size
     for x, y, w, h in look:
         top, end = round(y * ph), max(round((y + h) * ph), round(y * ph) + 2)
-        from_, to = max(round((x - 0.12) * pw), 0), min(round((x + w + 0.12) * pw), pw)  # no word is longer than this
+        from_, to = max(round((x - 0.15) * pw), 0), min(round((x + w + 0.15) * pw), pw)  # no word is longer than this
         band = img.crop((from_, top, to, end))
         flat = lambda box: (lambda low, high: high - low < 40)(*band.crop(box).getextrema())
         rows = [r for r in range(band.height) if not flat((0, r, band.width, r + 1))]
         ink = [not flat((c, 0, c + 1, band.height)) for c in range(band.width)]
-        # Instrument Sans can leave 5–6px between letters at 30px ink height
-        # with RAQM shaping. Keep those gaps inside the word on Linux too.
-        space = max((rows[-1] - rows[0] + 1) * 0.21, 3) if rows else 0
+        space = space_in(ink, rows[-1] - rows[0] + 1) if rows else 0
         words, start = [], None  # [first column, last column + 1] of every word
         for c, on in enumerate(ink + [False]):
             if on and start is None:
@@ -227,7 +244,7 @@ def whole_words(screen: Path, look: list[list[float]]) -> list[list[float]]:
         air, a, b = pw * 0.005, left - pw * 0.005, right + pw * 0.005
         inside = [i for i, (a, b) in enumerate(words) if min(b, right) - max(a, left) >= (b - a) / 2]
         touches = lambda one, two: any(s < two and e > one for s, e in words)
-        if len(words) > 1 and inside and max(e - s for s, e in words) <= max(0.1 * pw, (right - left) * 0.6):
+        if len(words) > 1 and inside and max(e - s for s, e in words) <= max(0.14 * pw, (right - left) * 0.6):
             first, last = words[inside[0]], words[inside[-1]]
             if touches(left - air, left + 1):
                 a = first[0] - min(air, (first[0] - words[inside[0] - 1][1]) / 2 if inside[0] else air)
