@@ -214,6 +214,7 @@ class FilmTests(unittest.TestCase):
         self.assertNotIn("Audio:", edit.ff("-i", str(clip), "-map", "0", "-c", "copy", "-f", "null", "-"))
         body = json.loads(sent[0].data)
         self.assertEqual((body["model"], body["response_format"]["aspect_ratio"], body["response_format"]["duration"]), (filmkit.OMNI, "9:16", "4s"))
+        self.assertIs(body["store"], False)
         self.assertNotIn("g-secret", "".join(r.full_url for r in sent))
 
     def test_a_clip_from_an_address_that_is_not_googles_is_never_fetched(self):

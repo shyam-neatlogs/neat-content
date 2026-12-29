@@ -135,7 +135,8 @@ def google_clip(prompt: str, ratio: str, seconds: int, still: Path, out: Path) -
         doc = ask_google("interactions", {
             "model": OMNI, "input": [{"type": "image", "data": first["content_base64"], "mime_type": first["mime_type"]}, {"type": "text", "text": prompt}],
             "generation_config": {"video_config": {"task": "image_to_video"}},
-            "response_format": {"type": "video", "aspect_ratio": ratio, "duration": f"{min(max(seconds, 3), 15)}s", "resolution": "1080p", "delivery": "uri"}}, 560)
+            "response_format": {"type": "video", "aspect_ratio": ratio, "duration": f"{min(max(seconds, 3), 15)}s", "resolution": "1080p"},
+            "store": False, "background": False, "stream": False}, 560)  # nothing stays with them
         end = time.monotonic() + 560
         while doc.get("status") in ("in_progress", "queued") and doc.get("id") and time.monotonic() < end:
             time.sleep(5)
@@ -502,7 +503,7 @@ def moving(plan: dict, shot: dict, still: Path, voice: Path | None, folder: Path
               f"exactly as in the first frame. No writing, logos or captions appear.")
     out = place(folder, "clips", name("move", still.name, prompt, seconds_of(shot), *([take] if take else [])), ".mp4")
     if os.environ.get("GOOGLE_API_KEY"):
-        return kept.put("clip", what, google_clip(f"{prompt} One continuous shot, no cuts. Nobody speaks. Keep the drawn look; never turn it into live footage.", plan["ratio"], seconds_of(shot), still, out))
+        return kept.put("clip", what, google_clip(f"{prompt} Use the picture as the exact first frame. One continuous shot, no cuts. No dialogue, no music. Keep the drawn look; never turn it into live footage.", plan["ratio"], seconds_of(shot), still, out))
     return kept.put("clip", what, fetch("flows/video", {"model_id": MOVE, "prompt": prompt, "aspect_ratio": plan["ratio"], "duration_secs": seconds_of(shot),
                                                         "resolution": "1080p", "generate_audio": False, "negative_prompt": "text, letters, captions, subtitles, logos, watermark",
                                                         "start_frame": inline(still)}, out))
