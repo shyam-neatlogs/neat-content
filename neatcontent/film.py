@@ -318,7 +318,7 @@ def work(bot, job: jobs.Job) -> None:
         plan = json.loads((folder / f"plan-{number}.json").read_text())
         value = feedback.draft_value(job.user, f"film:{number}")
         watch = live.Message(bot.client, job.channel, job.thread, f"Making \u201c{plan['title']}\u201d", filmkit.STEPS, keep=folder / f"progress-film-{number}")
-        film, stills = filmkit.make(plan, folder, jobs.thread_dir(job, bot.home), voices(bot.home), number, watch, people.Faces(bot))
+        film, stills, wrong = filmkit.make(plan, folder, jobs.thread_dir(job, bot.home), voices(bot.home), number, watch, people.Faces(bot))
         watch.step(len(filmkit.STEPS))
         watch.finish("Film made")
         minutes = max(1, round((time.monotonic() - started) / 60))
@@ -326,6 +326,8 @@ def work(bot, job: jobs.Job) -> None:
         text = f"Here's the film. It took {minutes} minute{'s' if minutes > 1 else ''}."
         if stills:
             text += f" Shot {', '.join(map(str, stills))} is a still picture with a slow zoom, because the video model failed on it."
+        if wrong:
+            text += f" Look closely before you use it: {wrong[0]}."
         say(text, [{"type": "section", "text": {"type": "plain_text", "text": text}}] + feedback.draft_buttons(value))
         bot.store.event(job.user, job.channel, job.thread, f"film:{number}", "film_made", str(round(time.monotonic() - started)))
     except filmkit.Trouble as problem:

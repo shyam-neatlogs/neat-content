@@ -329,8 +329,8 @@ def timeline(plan: dict, parts: dict) -> list[dict]:
 STEPS = ["Characters", "Pictures", "Voices", "Moving shots", "Music and sounds", "Editing"]
 
 
-def make(plan: dict, folder: Path, thread: Path, voices: dict, number: int, watch: Watch, faces=None) -> tuple[Path, list[int]]:
-    """The whole film. Returns it, and the shots that had to stay still pictures."""
+def make(plan: dict, folder: Path, thread: Path, voices: dict, number: int, watch: Watch, faces=None) -> tuple[Path, list[int], list[str]]:
+    """The whole film. Returns it, the shots that had to stay still pictures, and what is measurably wrong with it."""
     from . import film
     kinds = {s["n"]: s for s in plan["shots"]}
     drawn = [n for n, s in kinds.items() if s["kind"] in DRAWN]
@@ -399,7 +399,6 @@ def make(plan: dict, folder: Path, thread: Path, voices: dict, number: int, watc
     out = edit.join(silent, mix, folder / f"film-{number}.mp4")
     watch.part("mix", "Mixing the sound", DONE)
     wrong = edit.faults(out, shots, mix)
-    if wrong:  # better no film than a broken one
+    if wrong:  # cutting it again would give the same film: show it, and say what to look at
         log.error("the film did not pass: %s", wrong)
-        raise Trouble(f"I made the film, but it isn't right: {wrong[0]}. Press Make it and I'll cut it again.")
-    return out, [n for n, c in clips.items() if c is None]
+    return out, [n for n, c in clips.items() if c is None], wrong

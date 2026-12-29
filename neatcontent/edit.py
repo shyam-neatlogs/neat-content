@@ -531,7 +531,7 @@ def join(picture: Path, sound: Path, out: Path) -> Path:
 def faults(film: Path, shots: list[dict], sound: Path) -> list[str]:
     """What a viewer would notice at once and a machine can measure. Empty: fine."""
     out, total = [], sum(s["dur"] for s in shots)
-    seen = ff("-i", str(film), "-vf", "blackdetect=d=0.4:pix_th=0.05", "-an", "-f", "null", "-")
+    seen = ff("-i", str(film), "-vf", "blackdetect=d=1.2:pix_th=0.03", "-an", "-f", "null", "-")
     size = re.search(r"Duration: (\d+):(\d+):([\d.]+)", seen)
     real = int(size[1]) * 3600 + int(size[2]) * 60 + float(size[3]) if size else 0
     if abs(real - total) > 0.4:

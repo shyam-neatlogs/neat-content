@@ -191,10 +191,11 @@ class FilmTests(unittest.TestCase):
         film.on_press(self.bot, click(self.slack, film.MAKE))
         out = self.home / "f.mp4"
         out.write_bytes(b"film")
-        with mock.patch.object(filmkit, "make", return_value=(out, [2])):
+        with mock.patch.object(filmkit, "make", return_value=(out, [2], ["nobody is heard at 3.0 s"])):
             film.work(self.bot, self.bot.films.get())
         self.assertEqual([kw for kind, kw in self.slack.calls if kind == "upload"][-1]["file_uploads"][0]["filename"], "be-nicer.mp4")
         self.assertEqual(buttons(self.slack)[-4:], ["Approve", "\U0001F44D Like", "\U0001F44E Dislike", "Give feedback"])
+        self.assertIn("nobody is heard at 3.0 s", [kw for kind, kw in self.slack.calls if kind == "post"][-1]["text"])
         self.assertIn("Shot 2 is a still", [kw for kind, kw in self.slack.calls if kind == "post"][-1]["text"])
         self.bot.on_feedback(click(self.slack, feedback.BAD))
         self.assertIn("Weak story", buttons(self.slack))
