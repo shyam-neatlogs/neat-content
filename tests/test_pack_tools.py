@@ -119,6 +119,16 @@ class PersonaTests(unittest.TestCase):
         self.assertEqual([p.name for p in held], ["2026-12-25-111.md"])
         self.assertFalse((self.folder / "samples" / "x" / "2026-12-25-111.md").exists())
 
+    def test_everything_from_the_held_out_days_is_held_out(self):
+        """A reply or quote from the same days could carry a held-out post's topic to the writer."""
+        tmp = Path(self.tmp.name)
+        home = tmp / "home2"
+        folder = build_persona.build(home, "U7", "Ajay", x_posts=tmp / "x.txt", linkedin_posts=tmp / "li.txt",
+                                     holdout=2, source="public posts")
+        kept = sorted(p.name for p in (folder / "samples" / "x").glob("*.md"))
+        self.assertEqual(kept, ["2026-12-19-555.md", "2026-12-20-444.md"])  # the 24 Dec quote went with the originals
+        self.assertTrue((home / "holdout" / "U7" / "x" / "2026-12-24-333.md").exists())
+
     def test_stats_are_measured_not_guessed(self):
         stats = json.loads((self.folder / "stats.json").read_text())["x"]["orig"]
         self.assertEqual(stats["posts"], 3)

@@ -149,9 +149,8 @@ def make(user: str, n: int, out: Path | None, model: str, workers: int) -> Path:
     out.mkdir(parents=True, exist_ok=True)
     items = []
     for platform in ("x", "linkedin"):
-        held = sorted((home / "holdout" / user / platform).glob("*.md"), reverse=True)
-        for path in held[: n // 2]:
-            s = voice.read_sample(path)
+        held = [voice.read_sample(p) for p in sorted((home / "holdout" / user / platform).glob("*.md"), reverse=True)]
+        for s in [h for h in held if h.get("kind", "orig") == "orig"][: n // 2]:
             items.append({"id": f"{platform}-{s['id']}", "platform": platform, "real": s["text"], "url": s.get("url", "")})
     os.environ["NEATCONTENT_MODEL"] = model
     with ThreadPoolExecutor(workers) as pool:

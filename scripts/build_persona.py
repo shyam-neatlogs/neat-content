@@ -105,14 +105,19 @@ def build(home: Path, user: str, name: str, x_posts: Path | None = None, x_repli
     held = home / "holdout" / user
     posts = (parse_x(x_posts) if x_posts else []) + (parse_x(x_replies) if x_replies else []) \
         + (parse_linkedin(linkedin_posts) if linkedin_posts else [])
+    # Hold out the newest originals on each platform, then everything else from those days on any
+    # platform: a reply, a quote or the same news on the other platform would leak the topic.
+    cut = "9999"
+    for platform in ("x", "linkedin"):
+        originals = sorted((p["date"] for p in posts if p["platform"] == platform and p["kind"] == "orig"), reverse=True)
+        if len(originals) > holdout > 0:
+            cut = min(cut, originals[holdout - 1])
     stats: dict = {}
     for platform in ("x", "linkedin"):
-        mine = sorted((p for p in posts if p["platform"] == platform), key=lambda p: (p["date"], p["id"]), reverse=True)
-        originals = [p for p in mine if p["kind"] == "orig"]
-        out = {p["id"] for p in originals[:holdout]} if len(originals) > holdout else set()
-        kept = [p for p in mine if p["id"] not in out]
+        mine = [p for p in posts if p["platform"] == platform]
         for p in mine:
-            write_sample((held if p["id"] in out else folder / "samples") / platform, p)
+            write_sample((held if p["date"] >= cut else folder / "samples") / platform, p)
+        kept = [p for p in mine if p["date"] < cut]
         stats[platform] = {kind: measure([p for p in kept if p["kind"] == kind]) for kind in ("orig", "quote", "reply")}
         stats[platform] = {k: v for k, v in stats[platform].items() if v}
     folder.mkdir(parents=True, exist_ok=True)
