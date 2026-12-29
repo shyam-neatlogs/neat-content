@@ -5,8 +5,7 @@ Repo: `github.com/shyam-neatlogs/neat-content` (private), branch `build/hackatho
 Read this file first, then `README.md` for setup detail. Where they disagree with the code, the code wins.
 
 **In one line:** a Slack bot, plus an MCP server, that writes posts, blogs and scripts in the voice of the
-person who asked. It is built, tested and connected to Slack since 29 Dec, 10:55 IST. The first real request is
-still to be tried.
+person who asked. It is live in the neatlogs Slack since 29 Dec, 10:55 IST, and passed its first real test there.
 
 **Deadline:** hackathon judging is Wed 30 Dec 2026, after 3 pm IST. Score: impact 50% (wants a before/after
 number), production readiness 30%, goal met 20%.
@@ -40,12 +39,12 @@ Contents: 1 Start here · 2 Status · 3 What to do next · 4 What you can do fro
 
 | Part | State | Proof |
 |---|---|---|
-| Slack listener, queue, threads, restart safety | Built, connected | Live connection from the server. **No real request handled yet** |
+| Slack listener, queue, threads, restart safety | Working in real Slack | Tested 29 Dec in the private `neat-content` channel and by DM (Task 1) |
 | Drafting in a person's voice | Built and working | Real runs in the console: about 11 s and $0.06 to $0.08 a draft |
 | Lock-down of each run | Built and proven | Real sandbox check: 8 of 8 on Shyam's Mac and on the server |
 | Company pack and platform rules | Built | X, LinkedIn, blog. Read from sources on 28 Dec 2026 |
 | Ajay's voice | Built, provisional | 222 real posts and replies as samples. Ajay has not confirmed it |
-| Buttons, remembered rules, learning from edits | Built | Unit tests and console runs. Never pressed in real Slack |
+| Buttons, remembered rules, learning from edits | Working in real Slack | Every button except Revise and No pressed on 29 Dec |
 | MCP server | Built, same machine only | Used from a real Claude Code client on Shyam's Mac |
 | Blind test | Sheet ready | **Ajay's picks not collected, so there is no result yet** |
 | Server (Agent 37) | Running the bot | Claude signed in, checks passed, connected over Socket Mode |
@@ -56,11 +55,16 @@ Tests: 160 pass on a Mac. On the server 138 pass and 1 file is skipped (`test_de
 
 ## 3. What to do next, in order
 
-### Task 1. Test it in real Slack
+### Task 1. Test it in real Slack (done on 29 Dec, except the open rows below)
 
 **Steps 1 to 4 below are done (29 Dec): app `A0D0MDJGVN1`, bot user `U0D1M4UPKJL`, installed in Neatlogs, tokens on
 Shyam's Mac and on the server, where the listener runs. Do not create a second app, and do not start a listener on a
-laptop with these tokens.** What is left is step 5 and the test table. The steps stay here in case it has to be redone.
+laptop with these tokens.** The steps stay here in case it has to be redone.
+
+Passed on 29 Dec: mention, untagged "shorter", two options and a pick, Not right with a reason, Remember and Undo, a
+rule holding in a new thread, Approve saving first draft against approved, a blog as a file, a post from an image, a DM,
+and a job finishing after the bot was killed mid-run. 6 to 14 seconds and $0.05 to $0.18 a run.
+**Still open:** someone else pressing your button (needs a second person), Revise, and heavy use by several people at once.
 
 This is the most important task. Nothing else shows the bot to a judge.
 
@@ -103,8 +107,8 @@ Done when each of these works in the test channel:
 | DM the bot | Same as a mention |
 | Restart the listener with a job queued | The job still finishes |
 
-Expect small fixes here. The likeliest places are streaming (`slackui.py`), file upload (`app.py: deliver`)
-and missing scopes.
+Seen while testing: a long thread costs more each turn (about $0.07 on the first, $0.18 on the fifth), and approving a
+blog teaches nothing, because only `work/<platform>.md` drafts are stored, not files in `out/`.
 
 ### Task 2. Get the voice result from Ajay (blocked on Ajay: about 15 minutes)
 
@@ -222,7 +226,7 @@ the queue, restart recovery and delivery. A mention always gets an answer; an un
 thread is a "quiet" job that may answer `NOREPLY` and stay silent. Attachments: up to 8, 20 MB each, images,
 PDFs and text; downloaded only from Slack hosts.
 State: built. Check: `test_bot`, `test_ownership`, `test_feedback`.
-Left: real Slack. One worker, so everybody waits behind the job in front.
+Left: one worker, so everybody waits behind the job in front.
 
 **`jobs.py`: one Claude run.** Builds the prompt, sandbox settings, command line and clean environment; runs it;
 collects reply, drafts and files. Also holds the start gate `not_ready()`. Limits: 600 s, 60 turns, 10 files,
@@ -248,7 +252,7 @@ Left: habits in `persona.md` never change by themselves. The spec's rebuild afte
 
 **`progress.py`, `slackui.py`: live progress.** Status line, then a streamed plan, with a fallback to an edited
 message and then to plain text. `Calm` strips @channel-style pings. Check: `test_bot`.
-Left: never seen in real Slack. If `chat.stopStream` fails, the reply can appear twice.
+Seen working in real Slack. Left: if `chat.stopStream` fails, the reply can appear twice.
 
 **`tracing.py`: sends each job to neatlogs as a trace.** Runs only when `NEATLOGS_API_KEY` and
 `NEATLOGS_ENDPOINT` are both set. **Off everywhere today.** Check: `test_tracing`.
@@ -349,7 +353,8 @@ the server. The two are separate and nothing syncs them.
 | `sandbox-check.json` | The pass the start gate looks for |
 | `blindtest/` | `run3` is current. `run1` is older; `run2` was thrown out because test posts leaked into the samples |
 
-On Shyam's Mac, `feedback.db` holds 3 test drafts. Leave them out of any reported number.
+On Shyam's Mac, `feedback.db` holds 3 test drafts. On the server, everything before 29 Dec 05:35 UTC is a test, and the
+test's draft pair is in `test-data/`. Leave all of it out of any reported number.
 
 Main settings (environment): `NEATCONTENT_HOME`, `NEATCONTENT_MODEL` (use `sonnet`), `NEATCONTENT_ALLOWED_USERS`
 (**empty or `*` means anyone**), `NEATCONTENT_MCP_PORT`, `NEATCONTENT_TIMEOUT_SECONDS`, `NEATCONTENT_MAX_TURNS`,
@@ -385,7 +390,7 @@ Wait for one build to finish before starting another. Two at once is how revisio
 
 ## 9. Known gaps
 
-Blocking the demo: no real Slack test yet (Task 1), no result from Ajay (Task 2), no before/after number (Task 3).
+Blocking the demo: no result from Ajay (Task 2), no before/after number (Task 3).
 
 Worth fixing if there is time: one job at a time · the working folder is per thread, while the spec wanted one per
 thread and person · no spend cap · consent for Ajay's voice still "pending" · the
