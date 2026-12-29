@@ -17,7 +17,7 @@ from . import progress
 
 log = logging.getLogger("neatcontent.ui")
 
-LOADING = ["is reading the thread…", "is thinking…", "is designing…", "is checking the result…"]
+LOADING = ["is reading the thread…", "is reading how you write…", "is drafting…", "is checking the draft…"]
 
 
 def feedback_blocks(job_key: str) -> list[dict]:

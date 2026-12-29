@@ -56,7 +56,7 @@ def leaf(call: dict) -> str:
 def blocks(records: list[dict], state: str, seconds: float) -> tuple[str, list[dict]]:
     """state: working | done | failed. Returns (fallback text, blocks)."""
     macro, steps = tree(records)
-    head = {"working": ":art: Designing", "done": ":white_check_mark: Done", "failed": ":x: Stopped"}[state]
+    head = {"working": ":pencil2: Writing", "done": ":white_check_mark: Done", "failed": ":x: Stopped"}[state]
     out = [{"type": "section", "text": {"type": "mrkdwn",
                                         "text": f"*{head}*" + (f"\n*Goal:* {macro}" if macro else "\n_Reading the thread…_")}}]
     for i, s in enumerate(steps, 1):
