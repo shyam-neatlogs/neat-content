@@ -148,7 +148,11 @@ def one(item: dict, user: str, name: str, folder: Path, home: Path, model: str, 
 
 
 def make(user: str, n: int, out: Path | None, model: str, workers: int) -> Path:
+    from neatcontent import jobs
     home = Path(os.environ["NEATCONTENT_HOME"])
+    problem = jobs.not_ready(home)
+    if problem:
+        raise SystemExit(problem)
     folder = home / "personas" / user
     name = json.loads((folder / "profile.json").read_text())["name"]
     stamp = time.strftime("%Y%m%d-%H%M%S")

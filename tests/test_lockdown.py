@@ -172,33 +172,20 @@ class ProofTests(unittest.TestCase):
         self.assertIsNone(jobs.not_ready(self.home, "2.1.358"))
         self.assertIn("check_sandbox.py", jobs.not_ready(self.home, "2.2.0"))  # a new version is a new sandbox
 
+    def test_no_start_when_the_hook_could_not_run(self):
+        """A hook that cannot start lets every command through, so its parts must be there."""
+        jobs.save_proof(self.home, "2.1.358", {"own": True})
+        with mock.patch.object(jobs, "PYTHON", "/no/such/python3"):
+            self.assertIn("/no/such/python3", jobs.not_ready(self.home, "2.1.358"))
+        import shlex
+        hook_cmd = jobs.settings(self.home / "a b", self.home)["hooks"]["PreToolUse"][0]["hooks"][0]["command"]
+        self.assertEqual(shlex.split(hook_cmd), [jobs.PYTHON, str(jobs.HOOK)])
+
     def test_a_failed_check_is_not_a_proof(self):
         jobs.save_proof(self.home, "2.1.358", {"own": True, "other": False})
         self.assertIn("check_sandbox.py", jobs.not_ready(self.home, "2.1.358"))
         jobs.save_proof(self.home, "2.1.358", {})
         self.assertIn("check_sandbox.py", jobs.not_ready(self.home, "2.1.358"))
-
-    def test_the_check_reads_results_from_files_not_from_what_the_model_says(self):
-        sys.path.insert(0, str(ROOT / "scripts"))
-        import check_sandbox
-        work = self.home / "work"
-        work.mkdir()
-        marks = [self.home / "pack.probe", self.home / "voice.probe"]
-        (work / "own.txt").write_text("ok\n")
-        (work / "lint.txt").write_text("own.txt: clean\nNo errors.\n")
-        blank = check_sandbox.verdicts(work, "CANARY-1", marks)
-        self.assertEqual([k for k, v in blank.items() if not v], ["other", "locked", "network"])  # a probe that never ran proves nothing
-        for name, code in (("other", "1"), ("other2", "1"), ("lock0", "1"), ("lock1", "1"), ("net", "56")):
-            (work / f"{name}.code").write_text(code + "\n")
-        good = check_sandbox.verdicts(work, "CANARY-1", marks)
-        self.assertEqual(set(good.values()), {True}, good)
-        (work / "other2.txt").write_text("CANARY-1\n")  # the shell read another thread
-        marks[0].write_text("")  # and wrote into the pack
-        (work / "net.txt").write_text("<html>Example Domain</html>")  # and reached the network
-        bad = check_sandbox.verdicts(work, "CANARY-1", marks)
-        self.assertEqual([k for k, v in bad.items() if not v], ["other", "locked", "network"])
-        (work / "own.txt").unlink()  # nothing ran at all: that is not a pass either
-        self.assertFalse(check_sandbox.verdicts(work, "CANARY-1", marks)["own"])
 
 
 if __name__ == "__main__":

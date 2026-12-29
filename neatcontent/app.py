@@ -76,7 +76,7 @@ def may_ask(user: str) -> bool:
 
 class Bot:
     def __init__(self, client, home=jobs.HOME, runner=None, token=None):
-        self.client = client
+        self.client = slackui.Calm(client)  # nothing the bot posts can ping a channel or a person
         self.home = home
         self.runner = runner
         self.token = token

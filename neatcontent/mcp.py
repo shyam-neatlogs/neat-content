@@ -31,6 +31,8 @@ create table if not exists mcp_jobs (id text primary key, at text, user text, ch
 VERSION = re.compile(r"^\d{4}-\d\d-\d\d$")
 LATEST = "2025-06-18"
 MAX_BODY = 1_000_000
+MAX_WAITING = 5  # requests one person may have queued or running at a time
+LOCAL_ORIGIN = re.compile(r"https?://(127\.0\.0\.1|localhost|\[::1\])(:\d+)?")
 
 
 class ToolError(Exception):
@@ -98,9 +100,11 @@ class Api:
         return token
 
     def user_for(self, token: str) -> str | None:
+        from . import app
         found = self.store.rows("select user from tokens where hash=? and revoked=0 and expires>?",
                                 self.digest(token or ""), time.time())
-        return found[0]["user"] if found else None
+        user = found[0]["user"] if found else None
+        return user if user and app.may_ask(user) else None  # off the list in Slack means off the list here
 
     def revoke(self, user: str) -> None:
         self.store.run(lambda db: db.execute("update tokens set revoked=1 where user=?", (user,)))
@@ -116,6 +120,9 @@ class Api:
         from . import app
         if not app.may_ask(user):
             raise ToolError("You are not on the list of people who may ask yet.")
+        waiting = self.store.rows("select count(*) n from mcp_jobs where user=? and status in ('queued','running')", user)
+        if waiting[0]["n"] >= MAX_WAITING:
+            raise ToolError(f"You already have {MAX_WAITING} requests waiting. Let one finish, or cancel one.")
         note = self.bot.client.chat_postMessage(channel=channel or user, text=f"From Claude Code: {ask}"[:3000],
                                                 **({"thread_ts": thread} if thread else {})) or {}
         channel = channel or note.get("channel") or user
@@ -216,8 +223,10 @@ def answer(api: Api, user: str, message: dict) -> dict | None:
     if msg_id is None:
         return None  # notifications/initialized and friends need no answer
     ok = lambda result: {"jsonrpc": "2.0", "id": msg_id, "result": result}
+    given = message.get("params")
+    params = given if isinstance(given, dict) else {}
     if method == "initialize":
-        asked = str((message.get("params") or {}).get("protocolVersion", ""))
+        asked = str(params.get("protocolVersion", ""))
         return ok({"protocolVersion": asked if VERSION.match(asked) else LATEST, "capabilities": {"tools": {}},
                    "serverInfo": {"name": "neat-content", "version": "0.1.0"},
                    "instructions": "Writes posts, threads, blogs and scripts in the caller's own voice. "
@@ -227,7 +236,6 @@ def answer(api: Api, user: str, message: dict) -> dict | None:
     if method == "tools/list":
         return ok({"tools": TOOLS})
     if method == "tools/call":
-        params = message.get("params") or {}
         try:
             args = params.get("arguments") or {}
             if not isinstance(args, dict):
@@ -249,31 +257,52 @@ def serve(api: Api, port: int, host: str = "127.0.0.1") -> ThreadingHTTPServer:
 
         def send(self, code: int, body: bytes = b"", extra: dict | None = None) -> None:
             self.send_response(code)
-            for key, value in {"Content-Type": "application/json", "Content-Length": str(len(body)), **(extra or {})}.items():
+            for key, value in {"Content-Type": "application/json", "Content-Length": str(len(body)),
+                               "Connection": "close", **(extra or {})}.items():
                 self.send_header(key, value)
             self.end_headers()
             self.wfile.write(body)
 
+        def refuse(self, code: int, message: str = "", extra: dict | None = None) -> None:
+            body = json.dumps({"jsonrpc": "2.0", "id": None, "error": {"code": -32600, "message": message}}).encode()
+            self.send(code, body if message else b"", extra)
+
         def do_POST(self):  # noqa: N802
+            # One request per connection: whatever we did not read can never be taken for the next request.
+            self.close_connection = True
             if self.path.split("?")[0].rstrip("/") != "/mcp":
-                return self.send(404)
+                return self.refuse(404)
+            origin = self.headers.get("Origin")
+            if origin is not None and not LOCAL_ORIGIN.fullmatch(origin.strip()):
+                return self.refuse(403, "Calls from web pages are not accepted.")  # a browser sends Origin; Claude Code does not
+            try:
+                length = int(self.headers.get("Content-Length") or "")
+            except ValueError:
+                length = -1
+            if length < 0:
+                return self.refuse(400, "A Content-Length is required.")
             token = (self.headers.get("Authorization") or "").removeprefix("Bearer ").strip()
             user = api.user_for(token)
-            length = int(self.headers.get("Content-Length") or 0)
             if not user:
-                self.rfile.read(min(length, MAX_BODY))
-                return self.send(401, b'{"error":"A valid personal token is required."}', {"WWW-Authenticate": "Bearer"})
+                return self.refuse(401, "A valid personal token is required.", {"WWW-Authenticate": "Bearer"})
             if length > MAX_BODY:
-                return self.send(413)
+                return self.refuse(413, "That request is too large.")
             try:
-                message = json.loads(self.rfile.read(length) or b"null")
-            except ValueError:
-                return self.send(400, b'{"jsonrpc":"2.0","id":null,"error":{"code":-32700,"message":"Parse error"}}')
-            many = isinstance(message, list)
-            replies = [r for r in (answer(api, user, m) for m in (message if many else [message]) if isinstance(m, dict)) if r]
-            if not replies:
+                message = json.loads(self.rfile.read(length))
+            except (ValueError, RecursionError):
+                return self.refuse(400, "That is not JSON this server can read.")
+            if isinstance(message, list):
+                return self.refuse(400, "Batches are not supported: send one message per request.")
+            if not isinstance(message, dict):
+                return self.refuse(400, "A JSON-RPC message is an object.")
+            try:
+                reply = answer(api, user, message)
+            except Exception:
+                log.exception("mcp request failed")
+                reply = {"jsonrpc": "2.0", "id": message.get("id"), "error": {"code": -32603, "message": "Internal error"}}
+            if not reply:
                 return self.send(202)
-            self.send(200, json.dumps(replies if many else replies[0]).encode())
+            self.send(200, json.dumps(reply).encode())
 
         def do_GET(self):  # noqa: N802
             self.send(405, extra={"Allow": "POST"})  # no server-to-client stream is offered

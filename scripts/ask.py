@@ -88,6 +88,9 @@ def main() -> None:
     a = parser.parse_args()
     home = Path(os.environ["NEATCONTENT_HOME"])
     home.mkdir(parents=True, exist_ok=True)
+    problem = jobs.not_ready(home)  # the same gate as the Slack bot: no real run before the sandbox is proven
+    if problem:
+        raise SystemExit(problem)
     profile = home / "personas" / a.user / "profile.json"
     name = a.name or (json.loads(profile.read_text()).get("name") if profile.exists() else a.user)
     history = home / "cli" / f"{jobs.safe(a.thread)}.jsonl"

@@ -46,6 +46,28 @@ class McpTests(unittest.TestCase):
         self.api.revoke("U1")
         self.assertIsNone(self.api.user_for(token))
 
+    def test_the_token_script_saves_the_token_privately_and_never_prints_it(self):
+        import contextlib
+        import io
+        sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+        import mcp_token
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            code = mcp_token.main(["--user", "U1", "--home", str(self.home), "--dir", str(self.home / "secrets"), "--port", "8765"])
+        path = self.home / "secrets" / "mcp-U1.token"
+        token = path.read_text().strip()
+        self.assertEqual(code, 0)
+        self.assertEqual(self.api.user_for(token), "U1")
+        self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+        self.assertEqual((self.home / "secrets").stat().st_mode & 0o777, 0o700)
+        self.assertNotIn(token, out.getvalue())
+        self.assertIn("claude mcp add", out.getvalue())
+        self.assertIn(str(path), out.getvalue())
+        with contextlib.redirect_stdout(io.StringIO()):
+            mcp_token.main(["--user", "U1", "--home", str(self.home), "--dir", str(self.home / "secrets"), "--revoke"])
+        self.assertIsNone(self.api.user_for(token))
+        self.assertFalse(path.exists())
+
     def test_create_runs_like_a_slack_request_and_lands_in_the_dm(self):
         made = self.api.create_content("U1", "x post about replay")
         self.assertEqual(made["status"], "queued")
@@ -138,6 +160,59 @@ class HttpTests(unittest.TestCase):
         with urllib.request.urlopen(req, timeout=10) as resp:
             raw = resp.read()
             return resp.status, json.loads(raw) if raw else None
+
+    def raw(self, body: bytes, headers: dict | None = None):
+        """One request with headers exactly as given (urllib would fix them up)."""
+        import http.client
+        conn = http.client.HTTPConnection("127.0.0.1", self.server.server_address[1], timeout=10)
+        try:
+            conn.putrequest("POST", "/mcp")
+            head = {"Authorization": "Bearer " + self.token, "Content-Type": "application/json",
+                    "Content-Length": str(len(body)), **(headers or {})}
+            for key, value in head.items():
+                conn.putheader(key, value)
+            conn.endheaders()
+            conn.send(body)
+            resp = conn.getresponse()
+            return resp.status, resp.read()
+        finally:
+            conn.close()
+
+    PING = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "ping"}).encode()
+
+    def test_odd_requests_get_an_answer_and_the_server_stays_up(self):
+        self.assertEqual(self.raw(self.PING, {"Content-Length": "abc"})[0], 400)
+        self.assertEqual(self.raw(self.PING, {"Content-Length": "-1"})[0], 400)
+        self.assertEqual(self.raw(b"[" * 100000 + b"]" * 100000)[0], 400)  # too deep to parse
+        self.assertEqual(self.raw(b"{nonsense")[0], 400)
+        status, body = self.raw(json.dumps([json.loads(self.PING)] * 3).encode())
+        self.assertEqual(status, 400)  # no batches: one message, one answer
+        self.assertIn(b"batch", body.lower())
+        status, body = self.raw(json.dumps({"jsonrpc": "2.0", "id": 2, "method": "initialize", "params": [1]}).encode())
+        self.assertEqual(status, 200)
+        self.assertIn("result", json.loads(body))
+        status, body = self.raw(json.dumps({"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": "x"}).encode())
+        self.assertEqual(status, 200)
+        self.assertEqual(self.raw(self.PING, {"Content-Length": "2000000"})[0], 413)
+        self.assertEqual(self.raw(self.PING)[0], 200)  # still serving
+
+    def test_a_web_page_cannot_call_it(self):
+        for origin in ("https://evil.example", "http://127.0.0.1.evil.example", "null"):
+            self.assertEqual(self.raw(self.PING, {"Origin": origin})[0], 403, origin)
+        for origin in ("http://127.0.0.1:5173", "http://localhost:3000"):
+            self.assertEqual(self.raw(self.PING, {"Origin": origin})[0], 200, origin)
+
+    def test_a_token_stops_working_when_its_owner_may_no_longer_ask(self):
+        self.assertEqual(self.raw(self.PING)[0], 200)
+        os.environ["NEATCONTENT_ALLOWED_USERS"] = "U2"
+        self.assertEqual(self.raw(self.PING)[0], 401)
+
+    def test_one_person_cannot_fill_the_queue(self):
+        for n in range(mcp.MAX_WAITING):
+            self.api.create_content("U1", f"x post {n}")
+        with self.assertRaises(mcp.ToolError):
+            self.api.create_content("U1", "one more")
+        self.assertEqual(self.bot.queue.qsize(), mcp.MAX_WAITING)
 
     def test_no_token_or_a_wrong_one_is_refused(self):
         for token in ("", "nc_wrong"):

@@ -62,12 +62,14 @@ def remember_blocks(rule_id: int, rule: str) -> list[dict]:
     """The question about a rule waiting in the store. The buttons carry only its number: whose rule
     it is and what it says are read from the store when someone presses."""
     value = str(rule_id)
-    return [{"type": "section", "text": {"type": "mrkdwn", "text": f"Remember this for next time?\n>{rule[:400]}"}},
+    return [{"type": "section", "text": {"type": "plain_text", "emoji": False,
+                                          "text": f"Remember this for next time?\n\u201c{rule[:400]}\u201d"}},
             {"type": "actions", "elements": [button(RULE_SAVE, "Remember", value, "primary"), button(RULE_SKIP, "No", value)]}]
 
 
 def saved_blocks(name: str, rule: str, rule_id: int) -> list[dict]:
-    return [{"type": "section", "text": {"type": "mrkdwn", "text": f":white_check_mark: Saved for {name}:\n>{rule}"}},
+    return [{"type": "section", "text": {"type": "plain_text", "emoji": True,
+                                          "text": f":white_check_mark: Saved for {name}:\n\u201c{rule}\u201d"[:2900]}},
             {"type": "actions", "elements": [button(RULE_UNDO, "Undo", str(rule_id))]}]
 
 

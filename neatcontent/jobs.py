@@ -4,10 +4,12 @@ Pure enough to test without Slack: `run_job` takes a `runner` that defaults to s
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import threading
@@ -35,7 +37,12 @@ KINDS = (".md", ".txt", ".png", ".pdf", ".mp4")  # what goes to Slack; working f
 # The only settings of ours a run inherits: what a program needs to start, the network proxy, and
 # Claude's own sign-in. Everything else stays with the bot, whatever it is called.
 KEEP_NAME = re.compile(r"^(HOME|USER|LOGNAME|SHELL|LANG|LC_\w+|TMPDIR|TERM|TZ|(HTTPS?|NO|ALL)_PROXY|(https?|no|all)_proxy|"
-                       r"SSL_CERT_(FILE|DIR)|NODE_EXTRA_CA_CERTS|ANTHROPIC_\w+|CLAUDE_\w+)$")
+                       r"SSL_CERT_(FILE|DIR)|NODE_EXTRA_CA_CERTS|"
+                       # Claude's sign-in, by exact name. Other CLAUDE_* names are switches, and some of them
+                       # turn hooks off or change the shell: none of those may come along.
+                       r"ANTHROPIC_(API_KEY|AUTH_TOKEN|BASE_URL)|CLAUDE_CODE_OAUTH_TOKEN|CLAUDE_CONFIG_DIR)$")
+# Files Claude Code would read as instructions or settings if a run left them in the thread's folder.
+CARRIED = ("CLAUDE.md", "CLAUDE.local.md", ".mcp.json", ".claude")
 
 MENTION = re.compile(r"<@[A-Z0-9]+>")
 
@@ -155,23 +162,41 @@ def claude_version() -> str:
     return (out.split() or [""])[0]
 
 
+def fingerprint() -> str:
+    """Everything the check's verdict depends on besides Claude Code itself: the settings a run gets,
+    its tools, what it inherits, and the hook. Change any of them and the old pass no longer counts."""
+    parts = json.dumps([settings(Path("/thread"), Path("/data"), Path("/voice")), TOOLS, KEEP_NAME.pattern], sort_keys=True)
+    try:
+        hook = HOOK.read_bytes()
+    except OSError:
+        hook = b""
+    return hashlib.sha256(parts.encode() + hook).hexdigest()[:16]
+
+
+def clear_proof(home: Path) -> None:
+    (Path(home) / "sandbox-check.json").unlink(missing_ok=True)
+
+
 def save_proof(home: Path, version: str, checks: dict) -> None:
     """What scripts/check_sandbox.py found on this machine, for this version of Claude Code."""
     Path(home).mkdir(parents=True, exist_ok=True)
     (Path(home) / "sandbox-check.json").write_text(json.dumps({
-        "claude": version, "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+        "claude": version, "settings": fingerprint(), "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
         "passed": bool(checks) and all(v is True for v in checks.values()), "checks": checks}, indent=1))
 
 
 def not_ready(home: Path, version: str | None = None) -> str | None:
     """None when a real run has shown, on this machine and for this Claude Code version, that the
     shell is boxed in. Otherwise what to do. The bot does not start without it."""
+    for part in (PYTHON, str(HOOK)):  # a hook that cannot start blocks nothing
+        if not Path(part).is_file():
+            return f"The command check cannot run: {part} is missing. Set NEATCONTENT_PYTHON or reinstall."
     version = claude_version() if version is None else version
     try:
         proof = json.loads((Path(home) / "sandbox-check.json").read_text())
     except (OSError, ValueError):
         proof = {}
-    if version and proof.get("passed") is True and proof.get("claude") == version:
+    if version and proof.get("passed") is True and proof.get("claude") == version and proof.get("settings") == fingerprint():
         return None
     return (f"The sandbox has not passed its check on this machine for Claude Code {version or '(not found)'}. "
             "Run .venv/bin/python scripts/check_sandbox.py and start again.")
@@ -185,8 +210,10 @@ def settings(folder: Path, home: Path = HOME, persona: Path | None = None) -> di
     fixed = [str(PACK), str(BIN), str(LIBRARY)] + ([str(persona)] if persona else [])
     return {
         "hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [
-            {"type": "command", "command": f"{PYTHON} {HOOK}"}]}]},
-        "permissions": {"allow": ["Read", "Glob", "Grep", f"Edit(/{folder}/**)", f"Write(/{folder}/**)", "Bash"]},
+            {"type": "command", "command": f"{shlex.quote(PYTHON)} {shlex.quote(str(HOOK))}"}]}]},
+        "permissions": {"allow": ["Read", "Glob", "Grep", f"Edit(/{folder}/**)", f"Write(/{folder}/**)", "Bash"],
+                        "deny": [f"{tool}(/{folder}/{name})" for tool in ("Edit", "Write")
+                                 for name in ("CLAUDE.md", "CLAUDE.local.md", ".mcp.json", ".claude/**")]},
         "sandbox": {"enabled": True, "allowUnsandboxedCommands": False, "failIfUnavailable": True,
                     "filesystem": {"denyRead": sorted({str(Path.home()), str(home)}),
                                    "allowRead": [str(folder)] + fixed, "denyWrite": fixed}},
@@ -266,6 +293,12 @@ def run_job(job: Job, home: Path = HOME, runner=subprocess.run, context: str = "
     folder.mkdir(parents=True, exist_ok=True)
     plain_dir(folder / "work")
     plain_dir(folder / "out")
+    for name in CARRIED:  # more than one person may use a thread: nothing a run left behind instructs the next
+        left = folder / name
+        if left.is_dir() and not left.is_symlink():
+            shutil.rmtree(left, ignore_errors=True)
+        else:
+            left.unlink(missing_ok=True)
     run = next_run(folder)
     out = folder / "out" / str(run)
     out.mkdir(parents=True)

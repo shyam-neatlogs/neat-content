@@ -46,11 +46,18 @@ def changelog(folder: Path, line: str) -> None:
         fh.write(f"- {today()}: {line}\n")
 
 
+NEGATIONS = re.compile(r"\b(?:no|never|don'?t|do not|doesn'?t|does not|without|stop|avoid|hate|drop|skip|remove|"
+                       r"forget|miss|omit|leave out)\b", re.I)
+
+
 def checks_for(rules: list[str]) -> list[dict]:
     out = []
     for rule in rules:
         for rule_id, says, pattern, what in CHECKS:
-            if re.search(says, rule, re.I) and rule_id not in [r["id"] for r in out]:
+            found = re.search(says, rule, re.I)
+            if found and len(NEGATIONS.findall(found.group(0))) >= 2:
+                continue  # "never post without hashtags" asks for them
+            if found and rule_id not in [r["id"] for r in out]:
                 out.append({"id": rule_id, "pattern": pattern, "flags": "", "severity": "error",
                             "message": f'Found {what}. Their own rule: "{rule}". Remove it.'})
     return out
@@ -58,7 +65,8 @@ def checks_for(rules: list[str]) -> list[dict]:
 
 def write_rules(folder: Path, rules: list[dict]) -> None:
     """rules.md and lint.json always mirror the active rules in the store: no hand edits to drift."""
-    (folder / "rules.md").write_text("".join(f"- {r['rule']} (confirmed {r['at'][:10]})\n" for r in rules))
+    (folder / "rules.md").write_text("".join(
+        f"- {' '.join(str(r['rule']).split())} (confirmed {r['at'][:10]})\n" for r in rules))
     (folder / "lint.json").write_text(json.dumps({"rules": checks_for([r["rule"] for r in rules])}, indent=1))
 
 

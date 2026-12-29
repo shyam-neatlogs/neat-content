@@ -10,6 +10,8 @@
 """
 from __future__ import annotations
 
+import re
+
 import logging
 import time
 
@@ -18,6 +20,34 @@ from . import feedback, progress
 log = logging.getLogger("neatcontent.ui")
 
 LOADING = ["is reading the thread…", "is reading how you write…", "is drafting…", "is checking the draft…"]
+
+
+PING = re.compile(r"<[!@]([^>|]*)(?:\|([^>]*))?>")
+
+
+def calm(value):
+    """The same value with Slack's ping forms (<!channel>, <!here>, <@U123>, user groups) turned into
+    plain words. The bot never needs to ping anyone, and text from a run must not be able to."""
+    if isinstance(value, str):
+        return PING.sub(lambda m: "@" + (m.group(2) or m.group(1)).replace("subteam^", ""), value) if "<" in value else value
+    if isinstance(value, dict):
+        return {k: calm(v) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [calm(v) for v in value]
+    return value
+
+
+class Calm:
+    """Wraps the Slack client: every argument of every call passes through calm()."""
+
+    def __init__(self, client):
+        self._client = client
+
+    def __getattr__(self, name):
+        target = getattr(self._client, name)
+        if not callable(target):
+            return target
+        return lambda *args, **kw: target(*calm(args), **calm(kw))
 
 
 def feedback_blocks(job_key: str, draft: bool = True) -> list[dict]:

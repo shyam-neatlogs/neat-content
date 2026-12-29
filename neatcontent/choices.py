@@ -28,6 +28,14 @@ def text(value, limit: int) -> str:
     return value.strip()[:limit] if isinstance(value, str) else ""
 
 
+def rule_text(value) -> str:
+    """A rule the person will be asked to confirm: one plain line. Anything that could make Slack show
+    something other than what is saved (a link with its own label, a second line) is not offered."""
+    if not isinstance(value, str) or re.search(r"[<>\n\r\x00-\x08\x0b-\x1f\x7f]", value.strip()):
+        return ""
+    return re.sub(r"\s+", " ", value).strip()[:400]
+
+
 def load(out_dir: Path) -> dict:
     path = out_dir / "reply.json"
     try:
@@ -43,7 +51,7 @@ def load(out_dir: Path) -> dict:
         if isinstance(c, dict) and text(c.get("label"), 70) and text(c.get("then"), 1900):
             choices.append({"label": text(c["label"], 70), "then": text(c["then"], 1900),
                             "note": text(c.get("note"), 300), "image": text(c.get("image"), 200)})
-    remember = [text(r, 400) for r in (doc.get("remember") if isinstance(doc.get("remember"), list) else []) if text(r, 400)]
+    remember = [rule_text(r) for r in (doc.get("remember") if isinstance(doc.get("remember"), list) else []) if rule_text(r)]
     return {"question": text(doc.get("question"), 2900), "choices": choices, "remember": remember[:2]}
 
 
