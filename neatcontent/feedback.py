@@ -22,6 +22,20 @@ REASONS = [
 ]
 
 
+FILM_REASONS = [
+    ("Weak story", "The story of the film does not work. Keep the subject and write a stronger one: a clearer problem in the first "
+                   "second, a real turn, a better last joke. Write the whole new plan."),
+    ("Looks wrong", "The film does not look right. Keep the story and the words, and change what we see: places, light, framing, action."),
+    ("Voice or sound is off", "The words or the sound are off. Keep the pictures word for word, and rewrite the lines, how they are said, the "
+                              "sounds and the music."),
+    ("Too long", "The film is too long. Cut it by a third and keep the best shots word for word."),
+]
+
+
+def reasons_for(value: str) -> list[tuple[str, str]]:
+    return FILM_REASONS if owner_and_job(value)[1].startswith("film:") else REASONS
+
+
 def button(action_id: str, label: str, value: str, style: str = "") -> dict:
     out = {"type": "button", "action_id": action_id, "text": {"type": "plain_text", "text": label}, "value": value[:1900]}
     if style:
@@ -57,7 +71,7 @@ def draft_buttons(value: str, more: list | tuple = ()) -> list[dict]:
 
 def why_blocks(job_key: str) -> list[dict]:
     return [{"type": "section", "text": {"type": "mrkdwn", "text": ASK_WHY}},
-            {"type": "actions", "elements": [button(f"{WHY}{i}", label, job_key) for i, (label, _) in enumerate(REASONS)]
+            {"type": "actions", "elements": [button(f"{WHY}{i}", label, job_key) for i, (label, _) in enumerate(reasons_for(job_key))]
              + [button(REVISE, "Something else", job_key)]}]
 
 

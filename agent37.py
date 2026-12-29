@@ -40,13 +40,18 @@ SANDBOX = "https://sandbox.agent37.app/v1"
 TEMPLATE = "neat-content"
 SECRETS = Path.home() / ".config/secrets/neat-content/slack.env"
 SLACK_KEYS = {"SLACK_BOT_TOKEN": "xoxb-", "SLACK_APP_TOKEN": "xapp-", "NEATCONTENT_ALLOWED_USERS": ""}
+# Only the bot's own code sees these; a run never inherits them (jobs.KEEP_NAME). Films need the first, reading
+# profile pages the second. The bot works without either.
+MEDIA_KEYS = {"ELEVENLABS_API_KEY": "", "FIRECRAWL_API_KEY": "fc-"}
 DATA = Path(os.environ.get("NEATCONTENT_HOME", str(Path.home() / "neat-content/data")))  # on this Mac
 REMOTE = "/home/node/neatcontent"  # the bot's data on the machine's disk
-# Everything the machine may reach: Slack (Socket Mode, files) and Claude. Nothing else, so a run that
-# got out of its sandbox still could not send anything anywhere else.
+# Everything the machine may reach: Slack (Socket Mode, files), Claude, and the two services that make films and read
+# profile pages. storage.googleapis.com is where finished film parts are fetched from. It is also the widest host here:
+# a run is kept off the network by its own sandbox, and this list is the second wall.
 HOSTS = sorted([
     "slack.com", "*.slack.com", "*.slack-edge.com", "*.slack-files.com",
     "anthropic.com", "*.anthropic.com", "claude.ai", "*.claude.ai", "claude.com", "*.claude.com",
+    "api.elevenlabs.io", "storage.googleapis.com", "api.firecrawl.dev",
 ])
 CONFIG = {
     "name": "neat-content", "type": "default", "region": "us",
@@ -284,7 +289,10 @@ def read_secrets(path=SECRETS):
             continue
         name, _, value = line.partition("=")
         name, value = name.strip(), value.strip().strip('"').strip("'")
-        require(name in SLACK_KEYS, f"Unexpected name in {path.name} (line not shown). Allowed: {', '.join(SLACK_KEYS)}")
+        require(name in SLACK_KEYS or name in MEDIA_KEYS,
+                f"Unexpected name in {path.name} (line not shown). Allowed: {', '.join([*SLACK_KEYS, *MEDIA_KEYS])}")
+        if name in MEDIA_KEYS:
+            require(value_ok(value, MEDIA_KEYS[name]), f"{name} does not look right (value not shown).")
         values[name] = value
     for name, prefix in SLACK_KEYS.items():
         require(values.get(name), f"{name} is missing or empty in {path.name}.")
@@ -310,7 +318,7 @@ def slack(identifier):
     idle(identifier, info)
     values = dict(CONFIG["env"], **read_secrets())
     approve(f"Put {', '.join(sorted(k for k in values if k not in CONFIG['env']))} on the machine, "
-            f"keep its network to {len(HOSTS)} Slack and Claude hosts, and restart it.", "SLACK", YES)
+            f"keep its network to {len(HOSTS)} hosts (Slack, Claude, film and profile services), and restart it.", "SLACK", YES)
     patched = request("PATCH", f"{API}/instances/{identifier}", {"env": values, "network": {"allow": HOSTS}})
     require(patched.get("id") == identifier, "Change not confirmed.")
     if info["status"] == "running":

@@ -113,9 +113,10 @@ class BootTest(unittest.TestCase):
 
 
 class NetworkTest(unittest.TestCase):
-    def test_the_machine_reaches_only_slack_and_claude(self):
+    def test_the_machine_reaches_only_the_services_it_uses(self):
         for host in agent37.HOSTS:
-            self.assertRegex(host, r"^(\*\.)?(slack\.com|slack-edge\.com|slack-files\.com|anthropic\.com|claude\.ai|claude\.com)$")
+            self.assertRegex(host, r"^(\*\.)?(slack\.com|slack-edge\.com|slack-files\.com|anthropic\.com|claude\.ai|claude\.com|"
+                                   r"api\.elevenlabs\.io|storage\.googleapis\.com|api\.firecrawl\.dev)$")
         self.assertEqual(agent37.CONFIG["network"], {"allow": agent37.HOSTS})
         self.assertFalse(agent37.CONFIG["auto_sleep"])  # Socket Mode needs the listener awake
 
@@ -139,6 +140,17 @@ class SecretsTest(unittest.TestCase):
         self.write(self.GOOD)
         self.assertEqual(sorted(agent37.read_secrets(self.path)),
                          ["NEATCONTENT_ALLOWED_USERS", "SLACK_APP_TOKEN", "SLACK_BOT_TOKEN"])
+
+    def test_media_keys_are_optional_and_never_reach_a_run(self):
+        from neatcontent import jobs
+        self.write(self.GOOD + "ELEVENLABS_API_KEY=abc123\nFIRECRAWL_API_KEY=fc-1\n")
+        self.assertEqual(agent37.read_secrets(self.path)["ELEVENLABS_API_KEY"], "abc123")
+        self.write(self.GOOD + "FIRECRAWL_API_KEY=SECRETVALUE\n")
+        with self.assertRaises(SystemExit) as stop:
+            agent37.read_secrets(self.path)
+        self.assertNotIn("SECRETVALUE", str(stop.exception))
+        for name in agent37.MEDIA_KEYS:
+            self.assertIsNone(jobs.KEEP_NAME.match(name))
 
     def test_refuses_a_file_others_can_read(self):
         self.write(self.GOOD, 0o644)

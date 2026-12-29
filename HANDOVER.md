@@ -28,7 +28,7 @@ Contents: 1 Start here · 2 Status · 3 What to do next · 4 What you can do fro
        git clone -b build/hackathon https://github.com/shyam-neatlogs/neat-content.git ~/neat-content/bot
        cd ~/neat-content/bot
        python3.12 -m venv .venv && .venv/bin/pip install -r requirements.txt
-       .venv/bin/python -B -m unittest discover -s tests -t . -q      # expect: Ran 160 tests, OK
+       .venv/bin/python -B -m unittest discover -s tests -t . -q      # expect: Ran 184 tests, OK
        .venv/bin/python scripts/check_sandbox.py                      # expect: 8 PASS lines; costs a few cents
        NEATCONTENT_MODEL=sonnet .venv/bin/python scripts/ask.py --user UTEST0001 --name "Test" --thread t1 \
          "write an X post: our bot now drafts posts in slack. one version, no options"
@@ -51,10 +51,11 @@ Contents: 1 Start here · 2 Status · 3 What to do next · 4 What you can do fro
 | MCP server | Built, same machine only | Used from a real Claude Code client on Shyam's Mac |
 | Blind test | Sheet ready | **Ajay's picks not collected, so there is no result yet** |
 | Server (Agent 37) | Running the bot | Claude signed in, checks passed, connected over Socket Mode |
-| Video | **Not built** | Chromium and ffmpeg are in the server image, nothing uses them |
+| Teach it my voice (from the person's own posts) | Built, **not on the server yet** | Shyam's folder made from 19 real posts, $0.035 |
+| Films: plan, storyboard, film | Built, **not on the server yet** | One 30 s film made through the same code on Shyam's Mac |
 | Interview, analytics, improver, recommender, PR demo plugin | **Not built** | Later phases in the spec |
 
-Tests: 160 pass on a Mac. On the server 138 pass and 1 file is skipped (`test_deploy`, which needs the repo).
+Tests: 184 pass on a Mac (29 Dec, evening). On the server 138 pass and 1 file is skipped (`test_deploy`, which needs the repo).
 
 ## 3. What to do next, in order
 
@@ -167,10 +168,10 @@ Good enough for the demo: `scripts/mcp_console.py` on a laptop.
 
 ### Task 6. Video (Shyam)
 
-Nothing exists yet. The spec's rule: show only the real neatlogs UI, captured from a seeded demo workspace,
-never production and never redrawn by a model. A person approves the storyboard before anything renders. The
-single worker means a render would block every post, so a second lane is needed. A render command must also be
-added to the hook, and the sandbox check passed again (section 6, `require_step.py`).
+Built (see `film.py` in section 6), not on the server. To turn it on there: put `ELEVENLABS_API_KEY` in the secrets file, build
+and update as in section 8, run `agent37.py slack tszdleuxg2 --yes SLACK` (this also opens the three media hosts), copy `voices.json`
+to the server's data folder, then run `check`. The rule stays: only the real neatlogs UI, as a screenshot the person attached,
+never redrawn by a model. The film maker runs outside the locked-down writer, which only saves `film.json`, so the hook did not change.
 
 ## 4. What you can do from where
 
@@ -243,8 +244,8 @@ Left: no spend cap per person or per day. Cost is only logged, in `jobs.jsonl`.
 model cannot send Slack blocks. Check: `test_bot`, `test_ownership`.
 Left: a choice's `then` text is not shown to the person who presses it.
 
-**`feedback.py`: the buttons.** Approve, Revise, Not right with four reasons, Remember / No / Undo.
-Each button is tied to its owner and one draft. State: built. Check: `test_feedback`.
+**`feedback.py`: the buttons.** Approve, Like, Dislike (with reasons), Give feedback (opens a box to type anything),
+Remember / No / Undo. Liked drafts are kept as examples for that person. Each button is tied to its owner and one draft. State: built. Check: `test_feedback`.
 Left: the spec's "Start over" button was not built.
 
 **`store.py`: SQLite, `feedback.db`.** Tables `events` (verdicts), `drafts` (every version), `rules` (pending,
@@ -258,6 +259,17 @@ Left: habits in `persona.md` never change by themselves. The spec's rebuild afte
 **`progress.py`, `slackui.py`: live progress.** Status line, then a streamed plan, with a fallback to an edited
 message and then to plain text. `Calm` strips @channel-style pings. Check: `test_bot`.
 Seen working in real Slack. Left: if `chat.stopStream` fails, the reply can appear twice.
+
+**`learn.py`, `samples.py`, `people.json`: teach it my voice.** The person presses the button, says where they post or
+pastes posts (or attaches LinkedIn's `Shares.csv`), and gets a voice folder. `people.json` only fills in links; nothing is
+read before that person presses. "forget my voice" deletes it. Check: `test_learn`.
+Left: reading a link needs `FIRECRAWL_API_KEY`, which nobody has made yet. Without it people paste.
+
+**`film.py`, `filmkit.py`: films.** The writer saves `out/<n>/film.json` (rules in `pack/film.md`). Slack shows the plan
+second by second: what we see, who says what, the words on screen, the sound. Then it draws one picture per shot. The person
+types a change or presses Make the film. Films run in their own queue, so drafts do not wait. Pictures, voices and shots are
+kept by content, so a change pays only for what changed. Check: `test_film`.
+Needs `ELEVENLABS_API_KEY` and `NEATCONTENT_HOME/voices.json` (the team's voices, each with that person's agreement; never in git).
 
 **`tracing.py`: sends each job to neatlogs as a trace.** Runs only when `NEATLOGS_API_KEY` and
 `NEATLOGS_ENDPOINT` are both set. **Off everywhere today.** Check: `test_tracing`.
@@ -335,9 +347,7 @@ boot), `slack-app-manifest.yaml`. Check: `test_deploy`.
 
 A fresh reviewer after the writer · the 20-minute interview · trial drafts against real posts before launch
 (contrast pairs come only from approvals) · asking for the posted link and the final posted text · `stories.md`
-and `visual.md` per person · a switch between "my voice" and "company" · a separate render lane · the
-self-service "delete my voice" · the scheduled rebuild · analytics, improver, recommender · the PR demo plugin ·
-all video.
+and `visual.md` per person · a switch between "my voice" and "company" · the scheduled rebuild · analytics, improver, recommender · the PR demo plugin.
 
 Of these, asking for the text that was really posted would help learning most: today "approved" means the last
 draft, not what went live.

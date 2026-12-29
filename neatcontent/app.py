@@ -20,7 +20,7 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
-from . import choices, feedback, jobs, learn, mcp, personas, progress, slackui
+from . import choices, feedback, film, jobs, learn, mcp, personas, progress, slackui
 from .store import Store
 
 log = logging.getLogger("neatcontent")
@@ -82,6 +82,8 @@ class Bot:
         self.token = token
         self.queue: queue.Queue[jobs.Job] = queue.Queue()
         self.busy = False
+        self.films: queue.Queue[jobs.Job] = queue.Queue()  # films take minutes: they wait in a line of their own
+        self.filming = False
         self.names: dict[str, str] = {}
         self.me = None
         self.team = ""  # our workspace, from auth.test: streaming in channels needs it
@@ -118,7 +120,7 @@ class Bot:
                                                  text="I was restarted while on this. Picking it up again now.")
                 except Exception:
                     pass
-            self.queue.put(job)
+            (self.films if job.kind in film.KINDS else self.queue).put(job)
         return len(files)
 
     # Called from the Slack event handler; must return fast.
@@ -317,6 +319,11 @@ class Bot:
             if result.reply.strip() == jobs.NOREPLY and not result.files:
                 ui.status("")
                 return result  # not for us: say nothing
+            plan = film.plan_in(self, job, result)
+            if plan:
+                ui.finish(progress.read(path), result.reply, True, time.monotonic() - started, "", False)
+                film.show_plan(self, job, result, plan)
+                return result
             doc = choices.load(result.out_dir) if result.out_dir else {}
             options = bool(doc.get("choices"))  # a pick between drafts comes first; the verdict buttons after it
             is_draft = bool(result.ok and not options and (result.drafts or result.files or "```" in result.reply))
@@ -484,7 +491,8 @@ class Bot:
             replace(f"{name} disliked this")
             say(feedback.ASK_WHY, feedback.why_blocks(value))
         elif aid.startswith(feedback.WHY):
-            label, instruction = feedback.REASONS[min(int(aid[len(feedback.WHY):] or 0), len(feedback.REASONS) - 1)]
+            reasons = feedback.reasons_for(value)
+            label, instruction = reasons[min(int(aid[len(feedback.WHY):] or 0), len(reasons) - 1)]
             self.store.event(user, channel, thread, job_key, "why", label)
             replace(f"{name}: {label}")
             self.on_mention({"user": user, "channel": channel, "thread_ts": thread,
@@ -561,6 +569,19 @@ class Bot:
             saved = True
         return saved
 
+    def film_worker(self, pause: float = 2.0) -> None:
+        while True:
+            job = self.films.get()
+            self.filming = True
+            try:
+                film.work(self, job)
+            except Exception:
+                log.exception("film worker error")
+                time.sleep(pause)
+            finally:
+                self.filming = False
+                self.films.task_done()
+
     def worker(self, pause: float = 2.0) -> None:
         while True:
             try:
@@ -617,6 +638,12 @@ def main() -> None:
         ack()
         bot.on_feedback_text((body.get("user") or {}).get("id", ""), view)
 
+    @app.action(_re.compile(film.PATTERN))
+    def filming(ack, body):
+        ack()
+        if may_ask((body.get("user") or {}).get("id", "")):
+            film.on_press(bot, body)
+
     @app.action(_re.compile(learn.PATTERN))
     def learning(ack, body):
         ack()
@@ -632,6 +659,7 @@ def main() -> None:
     if resumed:
         log.info("picked up %d job(s) from before the restart", resumed)
     threading.Thread(target=bot.worker, daemon=True, name="jobs").start()
+    threading.Thread(target=bot.film_worker, daemon=True, name="films").start()
     log.info("neat-content bot connecting over Socket Mode")
     SocketModeHandler(app, os.environ["SLACK_APP_TOKEN"]).start()
 

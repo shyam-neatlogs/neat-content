@@ -100,6 +100,12 @@ write them use Write and Edit. Never try another shell command: it will be refus
 - The shell is sandboxed: no network, and it sees only this thread's folder, the pack and the
   asker's voice.
 
+## Films
+
+When they ask for a video, a film or a reel, do not write a script in the thread. Read `film.md` and `company.md` in the pack
+and write the plan it describes to `./out/<n>/film.json`. No voice sample and no lint for a film. If they ask for a script
+only, that is a long piece, as below. When someone changes a film plan in the thread, follow the same page.
+
 ## Replies: the draft is the message
 
 - Your final message is posted in the thread as Markdown.

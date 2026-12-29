@@ -31,6 +31,8 @@ TOOLS = "Read,Write,Edit,Glob,Grep,Bash"
 TIMEOUT = int(os.environ.get("NEATCONTENT_TIMEOUT_SECONDS", "600"))
 MAX_TURNS = os.environ.get("NEATCONTENT_MAX_TURNS", "60")
 MODEL = os.environ.get("NEATCONTENT_MODEL", "")
+FILM_MODEL = os.environ.get("NEATCONTENT_FILM_MODEL", "opus")  # a film plan is worth the better writer
+FILM_ASK = re.compile(r"\b(?:film|video|reel|movie|storyboard)s?\b", re.I)
 MAX_FILES = 10
 MAX_BYTES = 50 * 1024 * 1024
 KINDS = (".md", ".txt", ".png", ".pdf", ".mp4")  # what goes to Slack; working files stay in ./work/
@@ -57,7 +59,7 @@ class Job:
     ts: str = ""  # the mention itself, for the finish reaction
     team: str = ""  # Slack team id, for streaming in channels
     quiet: bool = False  # a reply in a followed thread, without a mention: may not be for us
-    kind: str = ""  # "learn": read someone's posts (learn.py); empty: write something
+    kind: str = ""  # "learn" (learn.py), "draw" or "film" (film.py); empty: write something
     ref: str = ""  # set when the request came through MCP: the job id its caller polls
 
 
@@ -221,15 +223,15 @@ def settings(folder: Path, home: Path = HOME, persona: Path | None = None) -> di
     }
 
 
-def command(prompt: str, session: str | None, folder: Path, extra_dirs: tuple = (), home: Path = HOME) -> list[str]:
+def command(prompt: str, session: str | None, folder: Path, extra_dirs: tuple = (), home: Path = HOME, model: str = "") -> list[str]:
     persona = extra_dirs[0] if extra_dirs else None
     cmd = [claude_bin(), "-p", prompt, "--output-format", "json",
            "--restricted", "--tools", TOOLS, "--strict-mcp-config", "--permission-mode", "dontAsk",
            "--max-turns", MAX_TURNS, "--settings", json.dumps(settings(folder, home, persona))]
     if SKILL.exists():
         cmd += ["--append-system-prompt", SKILL.read_text()]
-    if MODEL:
-        cmd += ["--model", MODEL]
+    if model or MODEL:
+        cmd += ["--model", model or MODEL]
     if session:
         cmd += ["--resume", session]
     cmd += ["--add-dir", str(PACK), *[str(d) for d in extra_dirs]]  # last: it takes several values
@@ -315,7 +317,8 @@ def run_job(job: Job, home: Path = HOME, runner=subprocess.run, context: str = "
             return result
         persona = persona_dir(home, job.user)
         prompt = build_prompt(ask, run, context, job.quiet, job.user_name, job.user, persona)
-        proc = runner(command(prompt, session, folder, (persona,) if persona else (), home), cwd=folder,
+        film = FILM_ASK.search(ask) or any((folder / "out").glob("*/film.json"))
+        proc = runner(command(prompt, session, folder, (persona,) if persona else (), home, FILM_MODEL if film else ""), cwd=folder,
                       capture_output=True, text=True, timeout=TIMEOUT, stdin=subprocess.DEVNULL,
                       env=agent_env(job, ask, progress, persona))
         data = parse(proc.stdout)

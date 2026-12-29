@@ -18,7 +18,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 os.environ.setdefault("NEATCONTENT_HOME", str(Path.home() / "neat-content" / "data"))
 os.environ.setdefault("NEATCONTENT_ALLOWED_USERS", "*")
 
-from neatcontent import app, jobs  # noqa: E402
+from neatcontent import app, film, jobs, learn  # noqa: E402
 
 
 class Console:
@@ -42,6 +42,8 @@ class Console:
         text = next((b["text"] for b in blocks if b.get("type") == "markdown"), kw.get("text", ""))
         print("\n" + text)
         for b in blocks:
+            if b.get("type") == "section":
+                print("  " + b["text"]["text"].replace("\n", "\n  "))
             if b.get("type") == "actions":
                 print("  buttons: " + " | ".join(e["text"]["text"] for e in b["elements"]))
         self.log("BOT", text, blocks)
@@ -78,6 +80,11 @@ class Console:
                               **({"bot_id": "B1"} if m["user"] == "BOT" else {})} for m in self.messages()]}
 
 
+def films(bot) -> None:
+    while bot.films.qsize():
+        film.work(bot, bot.films.get())
+
+
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--user", required=True, help="Slack user ID of the person asking")
@@ -103,18 +110,24 @@ def main() -> None:
         for m in reversed(console.messages()):
             for el in [e for b in m.get("blocks") or [] if b.get("type") == "actions" for e in b["elements"]]:
                 if el["text"]["text"].lower() == a.press.lower():
-                    bot.on_feedback({"actions": [{**el, "action_ts": ts}], "user": {"id": a.user},
+                    press = (lambda body: film.on_press(bot, body)) if el["action_id"].startswith("neatcontent_film_") else \
+                        (lambda body: learn.on_press(bot, body)) if el["action_id"].startswith("neatcontent_learn_") else bot.on_feedback
+                    press({"actions": [{**el, "action_ts": ts}], "user": {"id": a.user},
                                      "channel": {"id": "CLI"}, "message": {"ts": m["ts"], "thread_ts": a.thread,
                                                                            "blocks": m["blocks"]}})
                     if bot.queue.qsize():
                         bot.work_one()
+                    films(bot)
                     return
         raise SystemExit(f"No button labelled {a.press!r} in thread {a.thread}.")
     if not a.ask:
         raise SystemExit("Give the request, or --press LABEL.")
     console.log(a.user, a.ask)
     bot.on_mention({"user": a.user, "channel": "CLI", "ts": ts, "thread_ts": a.thread, "text": a.ask})
+    if not bot.queue.qsize():  # answered at once: a card, not a run
+        return
     result = bot.work_one()
+    films(bot)
     print(f"\n[{'ok' if result.ok else 'failed'} · {result.seconds} s · ${result.cost_usd} · "
           f"turns {result.debug.get('num_turns')} · denials {len(result.debug.get('permission_denials') or [])}]")
     for d in result.debug.get("permission_denials") or []:
