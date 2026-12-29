@@ -37,10 +37,10 @@ def field(partial: str, name: str) -> str:
         return ""
 
 
-def shots(plan: str) -> list[str]:
+def shots(plan: str, name: str = "tell") -> list[str]:
     """What happens in each shot that is complete so far."""
     out, at = [], 0
-    while (at := plan.find('"tell"', at)) >= 0:
+    while (at := plan.find(f'"{name}"', at)) >= 0:
         rest = plan[at:]
         close = rest.find(":")
         if close < 0:
@@ -51,13 +51,13 @@ def shots(plan: str) -> list[str]:
             break  # still being written
         if isinstance(text, str):
             out.append(" ".join(text.split()))
-        at += 5
+        at += len(name)
     return out
 
 
 class Ear:
-    def __init__(self, progress: Path, quiet: bool = False, film: bool = False):
-        self.progress, self.film = progress, film
+    def __init__(self, progress: Path, quiet: bool = False, film: bool = False, mark: str = "h", again: bool = False):
+        self.progress, self.film, self.mark, self.again = progress, film, mark, again  # again: there is a film or a plan already
         self.silent = quiet  # an untagged reply may not be for us: nothing is shown until something is written
         self.blocks: dict = {}
         self.count, self.told, self.last = 0, 0, ""
@@ -67,7 +67,7 @@ class Ear:
             return
         self.last = meso + micro
         self.count += 1
-        base = {"id": f"h{self.count}", "tool": "", "meso": meso, "micro": micro, **({"macro": "Plan the film"} if self.film else {})}
+        base = {"id": f"{self.mark}{self.count}", "tool": "", "meso": meso, "micro": micro, **({"macro": "Change the film" if self.again else "Plan the film"} if self.film else {})}
         with open(self.progress, "a") as fh:
             fh.write(json.dumps({**base, "event": "start"}) + "\n" + json.dumps({**base, "event": "done", "code": 0, "ms": 0}) + "\n")
 
@@ -78,7 +78,7 @@ class Ear:
             block = event.get("content_block") or {}
             self.blocks[index] = {"name": block.get("name", ""), "text": ""}
             if block.get("type") == "thinking" and self.film:
-                self.note("Work out the story", "Find the idea, the turn and the ending" if not self.told else "Check the plan once more")
+                self.note("Editor: look at what you want different", "Find the smallest change that does it") if self.again else self.note("Script: work out the story", "Find the idea, the turn and the ending" if not self.told else "Check the plan once more")
         elif kind == "content_block_delta" and index in self.blocks:
             block = self.blocks[index]
             block["text"] += (event.get("delta") or {}).get("partial_json") or ""
@@ -87,7 +87,9 @@ class Ear:
         elif kind == "content_block_stop" and index in self.blocks:
             block = self.blocks.pop(index)
             name = Path(field(block["text"], "file_path")).name
-            if block["name"] == "Read":
+            if block["name"] == "Read" and name.startswith("film-") and name.endswith(".jpg"):
+                self.note("Editor: look at what you want different", "Look at every shot of the film")
+            elif block["name"] == "Read":
                 self.note("Read the guides" if name in GUIDES else "Read what is in this thread", GUIDES.get(name, "Read an earlier version" if name.endswith((".json", ".md")) else "Look at the file you sent"))
             elif block["name"] == "Edit":
                 self.silent = False
@@ -98,6 +100,12 @@ class Ear:
         if not name or '"content"' not in partial:
             return
         self.silent = False
+        if name == "change.json":
+            seen = shots(field(partial, "content"), "why")
+            for text in seen[self.told:]:
+                self.note("Editor: change only what you named", text[:150])
+            self.told = max(self.told, len(seen))
+            return
         if name != "film.json":
             if name.endswith(".md"):
                 self.note("Write the draft", "Write it out")
@@ -107,7 +115,7 @@ class Ear:
             self.told = 0  # written again from the start
         for n in range(self.told, len(seen)):
             text = seen[n] if len(seen[n]) <= 110 else seen[n][:110].rsplit(" ", 1)[0] + "\u2026"
-            self.note("Write the film, shot by shot", f"Shot {n + 1}: {text}")
+            self.note("Script: write the film, shot by shot", f"Shot {n + 1}: {text}")
         self.told = len(seen)
 
 

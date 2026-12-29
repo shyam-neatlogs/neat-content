@@ -9,7 +9,11 @@ offer a rule to remember.
   "remember": ["I never use emojis"]
 }
 
-Up to 5 choices. `then` is what the bot does when the asker clicks (a new round in the same thread).
+or, when more than one thing is open before anything can be made:
+
+{"questions": [{"question": "Where will it be posted?", "options": ["LinkedIn, wide", "Reels, tall"]}]}
+
+Up to 5 choices, or up to 3 questions with 2 to 4 answers each, the recommended one first. `then` is what the bot does when the asker clicks (a new round in the same thread).
 The file is written by the model, so it is read strictly: only these keys, only these types. It can
 not bring Slack blocks of its own: every button and image in a thread is built by our code.
 """
@@ -22,6 +26,8 @@ from pathlib import Path
 MAX_CHOICES = 5
 MAX_BYTES = 100_000
 ACTION = "neatcontent_choice"
+PICK, GO = "neatcontent_ask_pick", "neatcontent_ask_go"
+ASKS = r"^neatcontent_ask_"
 
 
 def text(value, limit: int) -> str:
@@ -52,7 +58,44 @@ def load(out_dir: Path) -> dict:
             choices.append({"label": text(c["label"], 70), "then": text(c["then"], 1900),
                             "note": text(c.get("note"), 300), "image": text(c.get("image"), 200)})
     remember = [rule_text(r) for r in (doc.get("remember") if isinstance(doc.get("remember"), list) else []) if rule_text(r)]
-    return {"question": text(doc.get("question"), 2900), "choices": choices, "remember": remember[:2]}
+    return {"question": text(doc.get("question"), 2900), "choices": choices, "remember": remember[:2], "questions": questions(doc.get("questions"))}
+
+
+def questions(value) -> list[dict]:
+    out = []
+    for q in (value if isinstance(value, list) else [])[:3]:
+        if isinstance(q, dict) and text(q.get("question"), 200) and isinstance(q.get("options"), list):
+            options = list(dict.fromkeys(text(o, 74) for o in q["options"] if text(o, 74)))[:4]
+            if len(options) > 1:
+                out.append({"question": text(q["question"], 200), "options": options})
+    return out
+
+
+def ask(found: list[dict], owner: str) -> tuple[str, list[dict]]:
+    """All open questions in one message, the recommended answers already chosen: one press is enough."""
+    plain = lambda t: {"type": "plain_text", "text": t, "emoji": True}
+    blocks = []
+    for i, q in enumerate(found):
+        options = [{"text": plain(o), "value": str(n)} for n, o in enumerate(q["options"])]
+        blocks += [{"type": "section", "text": plain(q["question"])},
+                   {"type": "actions", "block_id": f"{PICK}|{i}", "elements": [{"type": "radio_buttons", "action_id": f"{PICK}_{i}", "options": options, "initial_option": options[0]}]}]
+    blocks += [{"type": "actions", "block_id": f"{GO}|{owner}"[:255], "elements": [{"type": "button", "style": "primary", "action_id": GO, "text": plain("Go on"), "value": owner}]},
+               {"type": "context", "elements": [plain("Or just answer here in your own words.")]}]
+    return " ".join(q["question"] for q in found), blocks
+
+
+def answers(body: dict) -> list[tuple[str, str]]:
+    """What is chosen in a question message when they press Go on. The questions come from the message we sent."""
+    values = (body.get("state") or {}).get("values") or {}
+    asked, out = "", []
+    for b in (body.get("message") or {}).get("blocks") or []:
+        if b.get("type") == "section":
+            asked = (b.get("text") or {}).get("text", "")
+        elif str(b.get("block_id", "")).startswith(PICK + "|"):
+            radio = b["elements"][0]
+            chosen = ((values.get(b["block_id"]) or {}).get(radio["action_id"]) or {}).get("selected_option") or radio["initial_option"]
+            out.append((asked, chosen["text"]["text"]))
+    return out
 
 
 def short(label: str) -> str:

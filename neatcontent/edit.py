@@ -1,7 +1,9 @@
 """The editor: takes the made parts of a film and cuts them into one, with HyperFrames.
 
-  shots (clip or picture, voice, words)  ->  one web page with a timeline  ->  frames  ->  picture.mp4
-  voices, room sounds, hits and music    ->  one mix                      ->  film.mp4
+  shots (clip or picture, voice, words)  ->  one web page a scene  ->  frames  ->  scenes joined into picture.mp4
+  voices, room sounds, hits and music    ->  one mix                           ->  film.mp4
+
+A finished scene is kept. A change to one shot draws one scene again, and the rest is joined as it was.
 
 The plan says what each shot is and how we arrive in it. Everything about how that looks (moves, type,
 captions, cards, cursor, hits) is decided here, once, so every film is cut by the same hand.
@@ -17,7 +19,10 @@ import re
 import shutil
 import subprocess
 import wave
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+
+from .kept import key as name_of
 
 log = logging.getLogger("neatcontent.edit")
 
@@ -143,16 +148,17 @@ SCRIPT = """
 const S=__DATA__, tl=gsap.timeline({paused:true}), F=1/24;
 const words=(id,t,gap,from)=>document.querySelectorAll('.'+id).forEach((w,i)=>tl.fromTo(w,Object.assign({opacity:0},from),{opacity:1,scale:1,y:0,filter:'blur(0px)',duration:.2,ease:'expo.out'},t+i*gap));
 S.forEach((s,i)=>{
-  const m='#m'+i, n=S[i+1], end=s.at+s.dur;
-  if(s.hide){ if(s.at) tl.set(m,{visibility:'hidden'},0); tl.set(m,{visibility:'visible'},s.at); tl.set(m,{visibility:'hidden'},end); }
+  const m='#m'+i, end=s.at+s.dur;
+  if(s.hide){ if(s.at>0) tl.set(m,{visibility:'hidden'},0); tl.set(m,{visibility:'visible'},s.at); tl.set(m,{visibility:'hidden'},end); }
   if(s.enter==='whip') tl.fromTo(m,{xPercent:11,scale:1.26,filter:'blur(22px)'},{xPercent:0,scale:1,filter:'blur(0px)',duration:.34,ease:'power4.out'},s.at);
   if(s.enter==='push'&&!s.page) tl.fromTo(m,{scale:1.22,filter:'blur(12px)'},{scale:1,filter:'blur(0px)',duration:.4,ease:'power4.out'},s.at);
-  if(n&&n.enter==='whip') tl.fromTo(m,{xPercent:0,scale:1,filter:'blur(0px)'},{xPercent:-11,scale:1.26,filter:'blur(20px)',duration:.15,ease:'power3.in',immediateRender:false},end-.15);
-  if(n&&n.enter==='push') tl.fromTo(m,{scale:1,filter:'blur(0px)'},{scale:1.5,filter:'blur(12px)',duration:.17,ease:'power3.in',immediateRender:false},end-.17);
-  if(s.enter==='flash') tl.fromTo('#flash',{opacity:.9},{opacity:0,duration:.3,ease:'power2.out',immediateRender:false},s.at);
-  if(n&&n.enter==='dip'){tl.fromTo('#dip',{opacity:0},{opacity:1,duration:.3,ease:'power2.in',immediateRender:false},end-.3);tl.fromTo('#dip',{opacity:1},{opacity:0,duration:.35,ease:'power2.out',immediateRender:false},end);}
-  if(s.punch) tl.set('#in'+i,{scale:1.24},s.at+s.punch);
-  if(s.still) tl.fromTo('#in'+i,{scale:1.02},{scale:1.1,duration:s.dur,ease:'none'},s.at);
+  if(s.leaves==='whip') tl.fromTo(m,{xPercent:0,scale:1,filter:'blur(0px)'},{xPercent:-11,scale:1.26,filter:'blur(20px)',duration:.15,ease:'power3.in',immediateRender:false},end-.15);
+  if(s.leaves==='push') tl.fromTo(m,{scale:1,filter:'blur(0px)'},{scale:1.5,filter:'blur(12px)',duration:.17,ease:'power3.in',immediateRender:false},end-.17);
+  if(s.enter==='flash') tl.fromTo('#flash',{opacity:.9},{opacity:0,duration:.3,ease:'power2.out',immediateRender:!s.at},s.at);
+  if(s.enter==='dip') tl.fromTo('#dip',{opacity:1},{opacity:0,duration:.35,ease:'power2.out',immediateRender:!s.at},s.at);
+  if(s.leaves==='dip') tl.fromTo('#dip',{opacity:0},{opacity:1,duration:.3,ease:'power2.in',immediateRender:false},end-.3);
+  if(s.punch) tl.set('#in'+i,{scale:1+.24*s.zoom},s.at+s.punch);
+  if(s.still) tl.fromTo('#in'+i,{scale:1.02},{scale:1.02+.08*s.zoom,duration:s.dur,ease:'none'},s.at);
   if(s.page){
     const p='#p'+i; let prev=s.page.rest;
     if(s.page.flat) tl.set(p,{x:prev.x,y:prev.y,scale:prev.z,rotationX:0,rotationY:0},s.at);
@@ -171,8 +177,8 @@ S.forEach((s,i)=>{
       if(c.click){ tl.to('#c'+i,{scale:c.size*.8,duration:.07,ease:'power2.out'},c.click); tl.to('#c'+i,{scale:c.size,duration:.22,ease:'back.out(2)'},c.click+.07);
       tl.to(p,{scale:c.z*.988,duration:.07,ease:'power2.out'},c.click); tl.to(p,{scale:c.z,duration:.3,ease:'power3.out'},c.click+.07); } }
   }
-  if(s.card&&i) words('k'+i,s.at+.02,.075,{scale:1.28,filter:'blur(12px)'});
-  if(s.big&&i) words('b'+i,s.at+.12,.07,{scale:1.35,filter:'blur(10px)'});
+  if(s.card&&!s.first) words('k'+i,s.at+.02,.075,{scale:1.28,filter:'blur(12px)'});
+  if(s.big&&!s.first) words('b'+i,s.at+.12,.07,{scale:1.35,filter:'blur(10px)'});
   if(s.name) { tl.fromTo('#n'+i+' div',{yPercent:104},{yPercent:0,duration:.42,ease:'expo.out'},s.at+.25); tl.to('#n'+i+' div',{yPercent:104,duration:.22,ease:'power3.in',immediateRender:false},s.at+s.name-.22); }
   if(s.score){ s.score.forEach((r,k)=>{ tl.fromTo('#r'+i+'-'+k,{opacity:0,y:40},{opacity:1,y:0,duration:.3,ease:'expo.out'},r.t-.12);
       const e=document.querySelector('#v'+i+'-'+k); if(!e) return;
@@ -202,7 +208,7 @@ def page_of(shot: dict, w: int, h: int, at: float, before: dict | None = None) -
     for k, (x, y, bw, bh) in enumerate(shot["look"]):
         bx, by, bw, bh = x * rest_w, y * height, bw * rest_w, bh * height
         z = min(w * 0.86 / bw, h * 0.5 / bh, 3.0)
-        z = max(z, 1.12)
+        z = max(1 + (z - 1) * shot.get("zoom", 1), 1.0 if shot.get("zoom", 1) < 1 else 1.12)
         move = min(0.8, room / n * 0.4)
         # the page always covers the frame: never slide past its edge
         left, top = w / 2 - (bx + bw / 2) * z, h * 0.46 - (by + bh / 2) * z
@@ -227,30 +233,77 @@ def two(text: str) -> tuple[int, int] | None:
     return (int(m[1]), int(m[2])) if m and 0 < int(m[2]) <= 40 and int(m[1]) <= int(m[2]) else None
 
 
-def compose(plan: dict, shots: list[dict], folder: Path) -> tuple[Path, list[tuple[str, float]]]:
-    """Write the film as a page. Returns its folder and the sounds the edit itself needs: (name, when)."""
+def scenes(shots: list[dict]) -> list[list[int]]:
+    """Which shots are drawn together: those with the same scene name, one after the other."""
+    out = []
+    for i, s in enumerate(shots):
+        if i and s.get("scene") and s["scene"] == shots[i - 1].get("scene"):
+            out[-1].append(i)
+        else:
+            out.append([i])
+    return out
+
+
+# What a finished scene depends on. Anything not in here can change without drawing it again.
+LOOKS = ("kind", "dur", "enter", "text", "tone", "score", "size", "look", "cursor", "click", "from_second", "speed", "who", "words", "lead", "cut", "side", "zoom", "before", "leaves")
+
+
+def compose(plan: dict, shots: list[dict], take=lambda of: 0) -> tuple[list[dict], list[tuple[str, float]]]:
+    """The film as scenes ready to draw, and the sounds the edit itself needs: (name, when). `take`: how often a shot was asked to be cut again."""
     w, h = (1080, 1920) if plan["ratio"] == "9:16" else (1920, 1080)
-    k, tall = min(w, h) / 1080, h > w
-    if folder.exists():
-        shutil.rmtree(folder)
-    (folder / "assets").mkdir(parents=True)
-    shutil.copy(FONT, folder / "assets" / "sans.ttf")
-    shutil.copy(WORDMARK, folder / "assets" / "wordmark.png")
-    if (TOOLS / "gsap").is_dir():
-        shutil.copy(TOOLS / "gsap" / "dist" / "gsap.min.js", folder / "assets" / "gsap.js")
-    total = snap(sum(s["dur"] for s in shots))
-    body, data, cues, met = [], [], [], set()
+    out, cues, met = [], [], set()
     roles = {c["name"]: c for c in plan["cast"]}
+    first = plan["cast"][0]["name"] if plan["cast"] else ""
+    captions = plan.get("captions") or {}
+    for i, s in enumerate(shots):
+        q = shots[i - 1] if i else {}
+        if s["kind"] == "screen" and q and not s.get("from_second") and s["file"] == q.get("file"):  # the same recording goes on, it does not start again
+            s["from_second"] = round(q.get("from_second", 0) + q["dur"] * q.get("speed", 1), 3)
+        who = roles.get(s["who"])
+        s["title"] = who["role"] if who and who.get("role") and s["kind"] == "talk" and s["who"] not in met else ""  # shown once
+        if s["title"]:
+            met.add(s["who"])
+        s["enter"] = s.get("enter", "cut") if i else "cut"
+        s["leaves"] = shots[i + 1].get("enter", "cut") if i + 1 < len(shots) else ""  # how we go out is part of this shot, so it can be drawn alone
+        if s["kind"] == "screen":  # the same page as in the shot before: the camera goes on from where it was
+            same = q.get("kind") == "screen" and q["file"] == s["file"] and q["camera_at"]
+            s["before"] = {n: same[n] for n in ("z", "x", "y", "box")} if same else None
+            looks_ = page_of({**s, "dur": snap(s["dur"])}, w, h, 0, s["before"])["looks"]
+            s["camera_at"] = looks_[-1] if looks_ else None
+    for run in scenes(shots):
+        base = snap(shots[run[0]]["at"])
+        part = [shots[i] for i in run]
+        body, data, media, heard = scene(plan, part, base, w, h, run[0] == 0, run[-1] == len(shots) - 1, first)
+        if run[0] and part[0].get("music") == "off" and shots[run[0] - 1].get("music") != "off":
+            heard.append(("riser", 0.0))
+        spec = []
+        for s in part:
+            source = s.get("clip") or s.get("still")
+            one = {k: s.get(k) for k in LOOKS} | {"title": s["title"], "source": [Path(source).name, Path(source).stat().st_size if Path(source).is_file() else 0] if source else []}
+            spec.append(one | {"take": take(name_of(one))})
+        out.append({"key": name_of(spec, plan["ratio"], captions, run[0] == 0, run[-1] == len(shots) - 1, [s["cursor"] == first for s in part if s.get("cursor")]),
+                    "shots": [s["n"] for s in part], "specs": [name_of({k: v for k, v in one.items() if k != "take"}) for one in spec],
+                    "at": base, "dur": snap(sum(s["dur"] for s in part)), "body": body, "data": data, "media": media, "w": w, "h": h, "title": plan["title"]})
+        cues += [(name, base + at) for name, at in heard]
+    return out, sorted(cues, key=lambda c: c[1])
+
+
+def scene(plan: dict, shots: list[dict], base: float, w: int, h: int, opens: bool, closes: bool, first: str) -> tuple[list, list, dict, list]:
+    """One scene as parts of a page, its times counted from its own start: body, data for the script, files, sounds."""
+    k, tall = min(w, h) / 1080, h > w
+    captions = plan.get("captions") or {}
+    body, data, cues, files = [], [], [], {}
 
     def media(path: Path, i: int) -> str:
         name = f"assets/{i}{Path(path).suffix.lower()}"
-        shutil.copy(path, folder / name)
+        files[name] = path
         return name
 
     for i, s in enumerate(shots):
-        at, dur, kind = snap(s["at"]), snap(s["dur"]), s["kind"]
+        at, dur, kind = snap(snap(s["at"]) - base), snap(s["dur"]), s["kind"]
+        start = opens and i == 0
         span = f'data-start="{at}" data-duration="{dur}"'
-        d = {"at": at, "dur": dur, "enter": s.get("enter", "cut") if i else "cut"}
+        d = {"at": at, "dur": dur, "enter": s["enter"], "leaves": s["leaves"], "first": start, "zoom": s.get("zoom", 1)}
         clip = lambda inner: f'<div class="clip full" id="s{i}" {span} data-track-index="0"><div class="stage" id="m{i}">{inner}</div></div>'
         if d["enter"] in ("whip", "push"):
             cues.append(("whoosh", at))
@@ -259,20 +312,15 @@ def compose(plan: dict, shots: list[dict], folder: Path) -> tuple[Path, list[tup
         if s.get("music") == "off" and i and shots[i - 1].get("music") != "off":
             cues.append(("riser", at))
         if kind == "screen":
-            last = data[-1].get("page") if data else None
-            again = last["looks"][-1] if last and last["looks"] and s["file"] == shots[i - 1].get("file") else None
-            d["page"] = p = page_of({**s, "dur": dur}, w, h, at, again)
+            d["page"] = p = page_of({**s, "dur": dur}, w, h, at, s.get("before"))
             src = media(s["still"] if not s.get("clip") else s["clip"], i)
-            q = shots[i - 1]
-            if i and not s.get("from_second") and s["file"] == q.get("file"):  # the same recording goes on, it does not start again
-                s["from_second"] = round(q.get("from_second", 0) + q["dur"] * q.get("speed", 1), 3)
             film = src.endswith((".mp4", ".mov", ".webm"))
             inner = (f'<video id="v{i}" muted playsinline src="{src}" {span} data-media-start="{s.get("from_second", 0)}" data-playback-rate="{s.get("speed", 1)}" data-track-index="0"></video>'
                      if film else f'<img src="{src}">')
             marks = f'<div class="spot" id="sp{i}"></div>' if p["looks"] else ""  # one light that travels with the camera
             hand = ""
             if p["cursor"]:
-                tint = "#ffb02e" if plan["cast"] and s["cursor"] == plan["cast"][0]["name"] else "#7ed0ff"
+                tint = "#ffb02e" if s["cursor"] == first else "#7ed0ff"
                 hand = f'<div class="cursor" id="c{i}">{CURSOR}<b style="background:{tint}">{esc(s["cursor"])}</b></div>'
                 if p["cursor"]["click"]:
                     cues.append(("click", p["cursor"]["click"]))
@@ -322,42 +370,106 @@ def compose(plan: dict, shots: list[dict], folder: Path) -> tuple[Path, list[tup
             body.append(f'<div class="clip full" id="t{i}" {span} data-track-index="2" style="z-index:3"><div class="big over" style="left:5%;top:{6 if not tall else 14}%;font-size:{size}px">'
                         f'{spans(rows, f"b{i}")}</div></div>')
             cues.append(("hit", at + 0.14))
-        who = roles.get(s["who"])
-        if who and who.get("role") and kind == "talk" and s["who"] not in met:
-            met.add(s["who"])
+        if s.get("title"):
             d["name"] = min(dur, 2.4)
             low = 23 if not tall else 40
             body.append(f'<div class="clip name" id="n{i}" data-start="{at}" data-duration="{d["name"]}" data-track-index="3" style="left:5%;bottom:{low}%;z-index:4"><div>'
-                        f'<strong style="font-size:{int(62 * k)}px">{esc(s["who"])}</strong><em style="font-size:{int(32 * k)}px">{esc(who["role"])}</em></div></div>')
+                        f'<strong style="font-size:{int(62 * k)}px">{esc(s["who"])}</strong><em style="font-size:{int(32 * k)}px">{esc(s["title"])}</em></div></div>')
         data.append(d)
-        for q, g in enumerate(gs := groups(s.get("words") or [], 3 if tall else 6)):
+        said = groups(s.get("words") or [], 3 if tall else 6) if captions.get("show", True) else []
+        for q, g in enumerate(said):
             begin = max(at + s["lead"] + g[0][1], at)
-            stop = at + s["lead"] + (gs[q + 1][0][1] if q + 1 < len(gs) else g[-1][2] + 0.25)
-            stop = min(stop, at + dur - (QUIET if i + 1 < len(shots) else 0))
+            stop = at + s["lead"] + (said[q + 1][0][1] if q + 1 < len(said) else g[-1][2] + 0.25)
+            stop = min(stop, at + dur - (0 if closes and i + 1 == len(shots) else QUIET))
             if stop - begin < 0.08:
                 continue
             text = " ".join(x[0] for x in g)
-            most = (68 if tall else 56) * k
-            size = min(int(most), fit(text, w * 0.86, most, 36 * k)[1])
+            most = (68 if tall else 56) * k * captions.get("size", 1)
+            size = min(int(most), fit(text, w * 0.86, most, 30 * k)[1])
             body.append(f'<div class="clip cap {"pill" if kind == "screen" else "soft"}" id="q{i}-{q}" data-start="{begin:.3f}" data-duration="{stop - begin:.3f}" data-track-index="1" '
                         f'style="bottom:{int((66 if not tall else 520) * k)}px;font-size:{size}px;z-index:5"><span>{esc(text)}</span></div>')
-    code = SCRIPT.replace("__DATA__", json.dumps(data).replace("</", "<\\/")).replace("__TOTAL__", str(total))
-    page = (f'<!doctype html><html><head><meta charset="utf-8"><title>{esc(plan["title"])}</title><script src="assets/gsap.js"></script><style>{STYLE}</style></head><body>'
-            f'<div id="root" data-composition-id="main" data-start="0" data-duration="{total}" data-width="{w}" data-height="{h}" data-fps="{FPS}" style="width:{w}px;height:{h}px">'
-            f'{"".join(body)}<div class="full" id="dip" style="background:#000;opacity:0;z-index:6"></div><div class="full" id="flash" style="background:#fff;opacity:0;z-index:7"></div></div>'
-            f'<script>{code}</script></body></html>')
-    (folder / "index.html").write_text(page)
-    return folder, sorted(cues, key=lambda c: c[1])
+    return body, data, files, cues
 
 
-def render(folder: Path, out: Path, say=lambda done, of: None, limit: int = 2400) -> Path:
+def page(part: dict, folder: Path) -> Path:
+    """Write one scene as a page the renderer can open."""
+    if folder.exists():
+        shutil.rmtree(folder)
+    (folder / "assets").mkdir(parents=True)
+    shutil.copy(FONT, folder / "assets" / "sans.ttf")
+    shutil.copy(WORDMARK, folder / "assets" / "wordmark.png")
+    if (TOOLS / "gsap").is_dir():
+        shutil.copy(TOOLS / "gsap" / "dist" / "gsap.min.js", folder / "assets" / "gsap.js")
+    for name, path in part["media"].items():
+        shutil.copy(path, folder / name)
+    w, h = part["w"], part["h"]
+    code = SCRIPT.replace("__DATA__", json.dumps(part["data"]).replace("</", "<\\/")).replace("__TOTAL__", str(part["dur"]))
+    (folder / "index.html").write_text(
+        f'<!doctype html><html><head><meta charset="utf-8"><title>{esc(part["title"])}</title><script src="assets/gsap.js"></script><style>{STYLE}</style></head><body>'
+        f'<div id="root" data-composition-id="main" data-start="0" data-duration="{part["dur"]}" data-width="{w}" data-height="{h}" data-fps="{FPS}" style="width:{w}px;height:{h}px">'
+        f'{"".join(part["body"])}<div class="full" id="dip" style="background:#000;opacity:0;z-index:6"></div><div class="full" id="flash" style="background:#fff;opacity:0;z-index:7"></div></div>'
+        f'<script>{code}</script></body></html>')
+    return folder
+
+
+SHELLS = (Path("/usr/bin/chromium-headless-shell"), Path("/usr/lib/chromium/chromium-headless-shell"))  # draws frames far faster than the whole browser
+ATONCE = int(os.environ.get("NEATCONTENT_SCENES", "0")) or max((os.cpu_count() or 2) // 2, 1)  # scenes drawn at the same time
+
+
+def frames(film: Path) -> int:
+    found = re.findall(r"frame=\s*(\d+)", ff("-i", str(film), "-map", "0:v", "-c", "copy", "-f", "null", "-"))
+    return int(found[-1]) if found else 0
+
+
+def missing(parts: list[dict], folder: Path) -> list[dict]:
+    return [p for p in parts if not (folder / "scenes" / f"{p['key']}.mp4").is_file()]
+
+
+def cut(parts: list[dict], folder: Path, out: Path, say=lambda done, of: None) -> Path:
+    """Draw the scenes that are not there yet and join them all. Joining copies the picture as it is, so a kept scene stays exactly the same."""
+    (folder / "scenes").mkdir(parents=True, exist_ok=True)
+    todo = missing(parts, folder)
+    count = {p["key"]: 0 for p in todo}
+    of = sum(round(p["dur"] * FPS) for p in todo)
+
+    def draw(part: dict) -> None:
+        def heard(done: int, _: int) -> None:
+            count[part["key"]] = done
+            say(sum(count.values()), of)
+        want, desk = round(part["dur"] * FPS), folder / f"desk-{part['key']}"
+        raw = folder / "scenes" / f"{part['key']}.part.mp4"
+        for last in (False, True):  # a browser can fall over; what it left is thrown away and the scene drawn once more
+            try:
+                render(page(part, desk), raw, heard, workers=max((os.cpu_count() or 2) // max(min(len(todo), ATONCE), 1), 1))
+                got = frames(raw)
+                if got != want:
+                    raise RuntimeError(f"a scene has {got} frames, not {want}")
+                break
+            except RuntimeError as error:
+                if last:
+                    raise
+                log.warning("drawing a scene again: %s", str(error)[-300:])
+        shutil.rmtree(desk, ignore_errors=True)
+        raw.replace(folder / "scenes" / f"{part['key']}.mp4")
+
+    with ThreadPoolExecutor(ATONCE) as pool:
+        list(pool.map(draw, sorted({p["key"]: p for p in todo}.values(), key=lambda p: -p["dur"])))
+    listing = out.with_suffix(".txt")
+    listing.write_text("".join(f"file 'scenes/{p['key']}.mp4'\n" for p in parts))
+    ff("-f", "concat", "-i", str(listing), "-map", "0:v", "-c", "copy", "-movflags", "+faststart", str(out))
+    listing.unlink()
+    return out
+
+
+def render(folder: Path, out: Path, say=lambda done, of: None, limit: int = 1500, workers: int = 1) -> Path:
     """Draw every frame. `say` hears how many are done."""
-    chrome = os.environ.get("NEATCONTENT_CHROME") or shutil.which("chromium") or ""
+    chrome = os.environ.get("NEATCONTENT_CHROME") or next((str(p) for p in SHELLS if p.is_file()), None) or shutil.which("chromium") or ""
     env = {k: v for k, v in os.environ.items() if k in ("PATH", "HOME", "LANG", "TMPDIR")}  # no keys: this only draws
-    env |= {"HYPERFRAMES_NO_TELEMETRY": "1", "HYPERFRAMES_NO_UPDATE_CHECK": "1", "DO_NOT_TRACK": "1", "HYPERFRAMES_BROWSER_PATH": chrome,
+    env |= {"HYPERFRAMES_RENDER_LOCK": "off",  # we decide how many scenes are drawn side by side
+            "HYPERFRAMES_NO_TELEMETRY": "1", "HYPERFRAMES_NO_UPDATE_CHECK": "1", "DO_NOT_TRACK": "1", "HYPERFRAMES_BROWSER_PATH": chrome,
             "PRODUCER_HEADLESS_SHELL_PATH": chrome, "PUPPETEER_EXECUTABLE_PATH": chrome}
     cmd = ["nice", "node", str(TOOLS / "hyperframes" / "bin" / "hyperframes.mjs"), "render", str(folder), "-o", str(out), "--fps", str(FPS), "--crf", "17",
-           "--max-bitrate", "14M", "--keyframe-interval", "2", "--workers", os.environ.get("NEATCONTENT_WORKERS") or str(min(max((os.cpu_count() or 2) - 1, 1), 4))]
+           "--max-bitrate", "14M", "--keyframe-interval", "2", "--workers", os.environ.get("NEATCONTENT_WORKERS") or str(workers)]
     import threading
     proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace", env=env, cwd=folder)
     stop, tail = threading.Timer(limit, proc.kill), []
@@ -374,6 +486,42 @@ def render(folder: Path, out: Path, say=lambda done, of: None, limit: int = 2400
         proc.stdout.close()
     if code or not out.is_file():
         raise RuntimeError("the editor stopped: " + "\n".join(l for l in tail if "hf-progress" not in l)[-1500:])
+    return out
+
+
+# ---- looking at it ------------------------------------------------------------------------------------
+def look(film: Path, shots: list[dict], folder: Path, only: list[int] | None = None) -> list[Path]:
+    """Pictures of a finished film for eyes that cannot play one: a row for every shot, its start, middle and end."""
+    from PIL import Image, ImageDraw, ImageFont
+    folder.mkdir(parents=True, exist_ok=True)
+    for old in folder.glob("film-*.jpg"):
+        old.unlink()
+    seen = [s for s in shots if only is None or s["n"] in only]
+    if not seen:
+        return []
+    last = frames(film) - 1
+    want = [min(round((s["at"] + s["dur"] * part) * FPS), last) for s in seen for part in (0.22, 0.55, 0.9)]
+    raw = folder / "frames"
+    shutil.rmtree(raw, ignore_errors=True)
+    raw.mkdir()
+    ff("-i", str(film), "-vf", "select='" + "+".join(f"eq(n,{n})" for n in sorted(set(want))) + "',scale=640:360:force_original_aspect_ratio=decrease", "-fps_mode", "passthrough", "-q:v", "3", str(raw / "%04d.jpg"))
+    place = {n: raw / f"{i:04d}.jpg" for i, n in enumerate(sorted(set(want)), 1)}
+    font, out = ImageFont.truetype(str(FONT), 22), []
+    with Image.open(place[want[0]]) as first:
+        w, h = first.size
+    for start in range(0, len(seen), 5):
+        part = seen[start:start + 5]
+        sheet = Image.new("RGB", (max(w * 3 + 20, 900), len(part) * (h + 44)), "#15171b")
+        pen = ImageDraw.Draw(sheet)
+        for r, s in enumerate(part):
+            y = r * (h + 44)
+            pen.text((8, y + 8), f"Shot {s['n']}   {s['at']:.1f} to {s['at'] + s['dur']:.1f} s   {s.get('scene', '')}", font=font, fill="#ffb02e")
+            for c in range(3):
+                with Image.open(place[want[(start + r) * 3 + c]]) as img:
+                    sheet.paste(img, (c * (w + 10), y + 40))
+        out.append(folder / f"film-{len(out) + 1}.jpg")
+        sheet.save(out[-1], quality=88)
+    shutil.rmtree(raw, ignore_errors=True)
     return out
 
 
@@ -465,24 +613,25 @@ def drop(path: Path) -> float:
 LOUD = {"whoosh": -15, "hit": -10, "click": -11, "riser": -17, "tick": -20, "win": -12}
 
 
-def mix(shots: list[dict], cues: list, kit: dict, music: Path | None, folder: Path, out: Path) -> Path:
+def mix(shots: list[dict], cues: list, kit: dict, music: Path | None, folder: Path, out: Path, levels: dict | None = None) -> Path:
     """Voices first, then everything else around them. Music stops where the plan wants silence and comes back on the cut."""
     total = sum(s["dur"] for s in shots)
+    more = {k: (levels or {}).get(k, 0) for k in ("voice", "music", "sounds")}  # dB louder or softer than we would have it
     inputs, graph, said, bed, score = [], [], [], [], []
 
-    def layer(path: Path, at: float, more: str, into: list) -> None:
+    def layer(path: Path, at: float, how: str, into: list) -> None:
         n = len(inputs) // 2
         inputs.extend(["-i", str(path)])
         ms = max(round(at * 1000), 0)
-        graph.append(f"[{n}:a]aresample=48000,aformat=channel_layouts=stereo,{more},adelay={ms}|{ms},apad,atrim=0:{total:.3f}[x{n}]")
+        graph.append(f"[{n}:a]aresample=48000,aformat=channel_layouts=stereo,{how},adelay={ms}|{ms},apad,atrim=0:{total:.3f}[x{n}]")
         into.append(f"[x{n}]")
 
     for s in shots:
         if s.get("voice"):
-            layer(level(Path(s["voice"]), folder), s["at"] + s["lead"], "anull", said)
+            layer(level(Path(s["voice"]), folder), s["at"] + s["lead"], f"volume={more['voice']}dB", said)
         if s.get("effect"):
             keep = min(s["dur"] + 0.25, total - s["at"])
-            layer(s["effect"], s["at"], f"atrim=0:{keep:.3f},afade=t=in:d=0.03,afade=t=out:st={max(keep - 0.3, 0):.3f}:d=0.3,volume={-17 if s.get('voice') else -9}dB", bed)
+            layer(s["effect"], s["at"], f"atrim=0:{keep:.3f},afade=t=in:d=0.03,afade=t=out:st={max(keep - 0.3, 0):.3f}:d=0.3,volume={(-17 if s.get('voice') else -9) + more['sounds']}dB", bed)
     last, tops = {}, {name: peak(path) for name, path in kit.items()}
     for name, at in cues:
         if name not in kit or at - last.get(name, -9) < 0.06:
@@ -492,7 +641,7 @@ def mix(shots: list[dict], cues: list, kit: dict, music: Path | None, folder: Pa
         cut = f"atrim=start={-early:.3f},asetpts=PTS-STARTPTS," if early < 0 else ""
         if name == "riser":  # it builds up to the silence and stops dead there
             cut += f"atrim=0:{tops[name] + min(early, 0):.3f}," if tops[name] + min(early, 0) > 0.1 else "volume=0,"
-        layer(kit[name], max(early, 0), f"{cut}volume={LOUD[name]}dB", bed)
+        layer(kit[name], max(early, 0), f"{cut}volume={LOUD[name] + more['sounds']}dB", bed)
     if music:
         quiet = [(s["at"], s["at"] + s["dur"]) for s in shots if s.get("music") == "off"]
         pieces, start = [], 0.0
@@ -509,7 +658,7 @@ def mix(shots: list[dict], cues: list, kit: dict, music: Path | None, folder: Pa
             keep = b - a
             skip = 0.0 if a == 0 else min(drop(music), max(length - keep, 0)) if quiet and a == quiet[-1][1] else min(a, max(length - keep, 0))
             out_ = 1.4 if b == total else 0.05
-            layer(music, a, f"atrim={skip:.3f}:{skip + keep:.3f},asetpts=PTS-STARTPTS,afade=t=in:d=0.02,afade=t=out:st={max(keep - out_, 0):.3f}:d={out_},volume={gain:.2f}dB", score)
+            layer(music, a, f"atrim={skip:.3f}:{skip + keep:.3f},asetpts=PTS-STARTPTS,afade=t=in:d=0.02,afade=t=out:st={max(keep - out_, 0):.3f}:d={out_},volume={gain + more['music']:.2f}dB", score)
     join = lambda parts, tail: graph.append((f"{''.join(parts)}amix={len(parts)}:normalize=0" if parts else f"anullsrc=r=48000:cl=stereo,atrim=0:{total:.3f}") + tail)
     join(said, ",asplit=2[vo][key]")
     join(bed, "[bed]")

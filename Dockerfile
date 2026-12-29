@@ -7,12 +7,12 @@ USER root
 ENV DEBIAN_FRONTEND=noninteractive
 
 # bubblewrap and socat: Claude Code's sandbox on Linux (every run needs it). python3-venv: the listener.
-# chromium, ffmpeg and fonts: for rendering a product clip; the text runs do not use them.
+# chromium-headless-shell, ffmpeg and fonts: for cutting films. The headless shell draws frames about five times faster than chromium.
 RUN apt-get update \
  && apt-get install -y --no-install-recommends bubblewrap socat python3-venv ca-certificates \
-      chromium ffmpeg fontconfig fonts-inter fonts-noto-color-emoji \
+      chromium chromium-headless-shell ffmpeg fontconfig fonts-inter fonts-noto-color-emoji \
  && rm -rf /var/lib/apt/lists/* \
- && bwrap --version && chromium --version
+ && bwrap --version && chromium --version && dpkg -L chromium-headless-shell | grep -E '/chromium-headless-shell$'
 
 # The Claude Code version the sandbox check was last passed on. --prefix: the base image's own npm
 # prefix is in the home folder, which the disk covers at run time.

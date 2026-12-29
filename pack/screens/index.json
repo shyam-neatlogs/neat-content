@@ -104,5 +104,648 @@
     0.13
    ]
   }
+ },
+ "about_docs": "The screens below that have a topic list come from our public docs site. They show demo projects of our own (Review Project, checkout-assistant, travel planner). Every number, name and answer on them is demo data: never call one a customer's, a benchmark or our own result. Recordings with a caption: a dark caption bar is burned in near the bottom, so keep close-ups off it. The pointer (blue circle or arrow) is burned in too, so do not add a cursor on top. The first and last half second fade. Recordings marked 1152 wide are softer: prefer places at least 0.2 wide. Use from_second to start at the right moment, and a slow speed when a time range is short.",
+ "analytics.mp4": {
+  "shows": "The analytics page of a demo project, 17.7 seconds. 0.5 to 3.9 s: six cards: Total traces 11, Avg duration 6.8s, Total cost $0.0312, Error rate 9.1%, Avg tokens 780.545, Detection rate 0.0%. 5.3 to 7.2 s: the Workflow filter menu is open. 7.3 to 11.9 s: the same cards again. 12.2 to 14.1 s: the errors, HTTP 503 service unavailable and partial: 1 sub-step failed, and Tool performance: lookup_customer 4 calls, check_inventory 3 calls with 33.3% errors, query_knowledge_base 3 calls with 33.3% errors, get_order_status 2, search_web 1. 14.4 to 17.3 s: three chat-assistant runs compared by duration, cost and tokens, above a flow picture. Avoid: the 100.0% trend marks (there was no earlier data) and Monitoring unavailable at the left. A caption bar sits at 91 to 97% down.",
+  "topic": [
+   "analytics",
+   "cost",
+   "errors",
+   "tools"
+  ],
+  "places": {
+   "error rate, from 0.6 to 3.8 s or 7.5 to 11.8 s": [
+    0.222,
+    0.253,
+    0.125,
+    0.068
+   ],
+   "total cost, from 0.6 to 3.8 s or 7.5 to 11.8 s": [
+    0.734,
+    0.127,
+    0.125,
+    0.068
+   ],
+   "average duration, from 0.6 to 3.8 s or 7.5 to 11.8 s": [
+    0.478,
+    0.127,
+    0.125,
+    0.068
+   ],
+   "two errors, from 12.3 to 14 s": [
+    0.27,
+    0.185,
+    0.185,
+    0.095
+   ],
+   "tools and how often they were called, from 12.3 to 14 s": [
+    0.264,
+    0.54,
+    0.29,
+    0.27
+   ],
+   "how often each tool failed, from 12.3 to 14 s": [
+    0.695,
+    0.545,
+    0.146,
+    0.265
+   ]
+  }
+ },
+ "dataset-create.mp4": {
+  "shows": "Making a dataset of test cases from real traces, 24.5 seconds. 0.5 to 1.9 s: an empty Datasets page. 1.9 to 6.2 s: step 1 of 4, How would you like to build this dataset? Trace is chosen from 4.9 s. 6.3 to 9 s: step 2, where the cases are saved. 9.6 to 13.9 s: step 3, Select traces, 11 selected from 11.7 s. 14.3 to 19.5 s: step 4, Review this dataset; the name Provider comparison runs is typed from 15 to 18.5 s, then Start capture is clicked. 19.9 to 21.6 s: Running, 1 of 11 cases captured. From 21.8 s: Completed, 11 cases published, 0 failed. 1152 wide. A caption bar sits at 90 to 96% down.",
+  "topic": [
+   "datasets",
+   "test cases",
+   "traces"
+  ],
+  "places": {
+   "trace card, from 5 to 6.1 s": [
+    0.383,
+    0.205,
+    0.299,
+    0.215
+   ],
+   "eleven traces selected, from 11.8 to 13.8 s": [
+    0.38,
+    0.32,
+    0.28,
+    0.32
+   ],
+   "dataset name, from 18.6 to 19.4 s": [
+    0.38,
+    0.21,
+    0.3,
+    0.08
+   ],
+   "start capture button, from 14.5 to 19.4 s": [
+    0.87,
+    0.925,
+    0.115,
+    0.06
+   ],
+   "one of eleven captured, from 20 to 21.5 s": [
+    0.22,
+    0.15,
+    0.18,
+    0.17
+   ],
+   "eleven cases published, from 22 to 24.4 s": [
+    0.22,
+    0.15,
+    0.18,
+    0.17
+   ]
+  }
+ },
+ "detection-create.mp4": {
+  "shows": "Making a detection, 45.3 seconds. 1.2 to 5.2 s: the Detections page, still empty. 5.8 to 8.2 s: the box What do you want to detect? where you can describe it in words. 8.6 to 11.6 s: step 1, the level: session, trace or span. 12.1 to 15.2 s: step 2, the type: Decision Model, Classifier, Code or Trace Rules, which is chosen. 15.6 to 24.3 s: step 3, the rule: when the same model repeats at least 2 times, among spans where type is any of LLM. The preview goes from 11 matching traces to 1 matching trace at 22.5 s. 30.9 to 41.8 s: step 4, the name Same model called twice in one run is typed. 41.9 to 44.8 s: the new detection is Active and lists a flagged trace. Avoid 24.4 to 30.8 s: a stray number box floats over the panel, then the page is nearly empty. Avoid Monitoring unavailable at the left. 1152 wide. A caption bar sits at 90 to 96% down.",
+  "topic": [
+   "detections",
+   "rules",
+   "monitoring"
+  ],
+  "places": {
+   "what do you want to detect, from 5.9 to 8.1 s": [
+    0.395,
+    0.37,
+    0.405,
+    0.2
+   ],
+   "trace rules card, from 12.2 to 15.1 s": [
+    0.683,
+    0.425,
+    0.294,
+    0.23
+   ],
+   "the rule: same model at least 2 times, from 22.6 to 24 s": [
+    0.455,
+    0.232,
+    0.25,
+    0.048
+   ],
+   "one matching trace, from 22.6 to 24 s": [
+    0.395,
+    0.385,
+    0.165,
+    0.055
+   ],
+   "new detection and what it flags, from 42.2 to 44.7 s": [
+    0.258,
+    0.105,
+    0.285,
+    0.085
+   ],
+   "the label on a flagged trace, from 42.2 to 44.7 s": [
+    0.515,
+    0.25,
+    0.17,
+    0.075
+   ]
+  }
+ },
+ "eval-form.mp4": {
+  "shows": "Making an eval form, 60 seconds; use only the first 47. 1.1 to 21.4 s: the headline evaluate agent output with AI or people, beside a picture that builds: was the answer helpful?, then AI evaluator and human reviewer, then verdict + reasoning (complete from 14 to 18 s). 21.5 to 23.9 s: What should one example be? Trace-level, Span-level or Saved dataset. 24.2 to 29.2 s: when it runs and which traces, 11 traces of the last 14 days. 32.8 to 35.1 s: Who evaluates this? with People (Review Agent added), AI evaluators, a deadline of 1 week and reminders. 35.4 to 47 s: the form; the question Does the answer compare all three providers? is typed from 38.5 to 43.3 s, and the answer types menu is open from 44.8 to 45.9 s. Avoid 29.4 to 32 s: an email address shows. Avoid everything after 47 s: half-replaced words like Option 1Yes. A caption bar sits at 91 to 97% down.",
+  "topic": [
+   "evals",
+   "human review",
+   "quality"
+  ],
+  "places": {
+   "headline, from 1.2 to 21 s": [
+    0.23,
+    0.33,
+    0.245,
+    0.185
+   ],
+   "AI evaluator and human reviewer, from 14.5 to 17.8 s": [
+    0.54,
+    0.345,
+    0.4,
+    0.31
+   ],
+   "trace-level card, from 22 to 23.8 s": [
+    0.393,
+    0.185,
+    0.199,
+    0.215
+   ],
+   "people and AI evaluators, from 33 to 35 s": [
+    0.402,
+    0.28,
+    0.225,
+    0.205
+   ],
+   "the question, from 43.5 to 46.8 s": [
+    0.41,
+    0.315,
+    0.235,
+    0.07
+   ],
+   "answer types menu, from 44.9 to 45.8 s": [
+    0.815,
+    0.365,
+    0.14,
+    0.345
+   ]
+  }
+ },
+ "experiments-walkthrough.mp4": {
+  "shows": "Comparing two versions of a demo checkout agent, 13.5 seconds, with its own camera moves: keep to the times given. 0.5 to 3 s: a list of four experiments, first Checkout assistant: refund policy prompt vs Gemini 2.5 Flash, B wins, Goal met. 3.8 to 6.4 s: the decision, Switch to Gemini 2.5 Flash + fallback rule, decided in round 3 of 3; cost per case run from $0.00096 to $0.00058 (39% less), median time from 5.3 s to 3.7 s (29% less), quality tie, 18/18 grades each. 7.7 to 9.7 s: round 3, B wins, 18 of 18 for both. 10.5 to 11.6 s: the same table higher on the page. Never present this as a test of Gemini: it is demo data. Never say quality got better: it was a tie. 1152 wide. A small caption sits at 93 to 97% down.",
+  "topic": [
+   "experiments",
+   "compare",
+   "cost",
+   "models"
+  ],
+  "places": {
+   "first experiment in the list, from 0.6 to 2.9 s": [
+    0.2,
+    0.195,
+    0.265,
+    0.065
+   ],
+   "the decision, from 3.9 to 6.3 s": [
+    0.09,
+    0.3,
+    0.25,
+    0.125
+   ],
+   "cost and time, from 3.9 to 6.3 s": [
+    0.4,
+    0.31,
+    0.345,
+    0.215
+   ],
+   "quality tie, from 3.9 to 6.3 s": [
+    0.09,
+    0.497,
+    0.302,
+    0.108
+   ],
+   "round three: B wins, from 7.8 to 9.6 s": [
+    0.082,
+    0.205,
+    0.115,
+    0.08
+   ],
+   "grades of both versions, from 7.8 to 9.6 s": [
+    0.375,
+    0.57,
+    0.35,
+    0.25
+   ]
+  }
+ },
+ "incidents-walkthrough.mp4": {
+  "shows": "From a failing agent to a fix, 13.5 seconds, with its own camera moves: keep to the times given. 0.5 to 3 s: a list of four incidents, first Checkout assistant skips fallback on empty inventory respo... 3.9 to 6.6 s: that incident: 39 traces failed this way, High priority, and red bars rising 3, 4, 7, 8, 9. 7.7 to 9.6 s: the evidence: Failure rate rose after the empty-array fallback instruction was dropped from src/prompts/refund-policy.ts, and behind the suggested fix: Restore empty-inventory fallback guidance. 11 to 12 s: the Fix in menu: Cursor, Codex, Claude Code, Windsurf, GitHub Copilot, +6 more, and Cloud Agent: Cursor. Avoid the words First failure 23 Nov: they do not match the bars. It does not show the fix being made. 1152 wide. A small caption sits at 93 to 97% down.",
+  "topic": [
+   "incidents",
+   "root cause",
+   "fix",
+   "coding agents"
+  ],
+  "places": {
+   "four incidents, from 0.6 to 2.9 s": [
+    0.2,
+    0.22,
+    0.33,
+    0.2
+   ],
+   "39 traces failed this way, from 4 to 6.5 s": [
+    0.115,
+    0.315,
+    0.155,
+    0.055
+   ],
+   "failures rising day by day, from 4 to 6.5 s": [
+    0.5,
+    0.4,
+    0.225,
+    0.2
+   ],
+   "why failures rose, from 7.8 to 9.5 s": [
+    0.325,
+    0.475,
+    0.385,
+    0.083
+   ],
+   "suggested fix, from 7.8 to 9.5 s": [
+    0.327,
+    0.612,
+    0.23,
+    0.05
+   ],
+   "open the fix in a coding tool, from 11.2 to 12 s": [
+    0.17,
+    0.497,
+    0.18,
+    0.382
+   ]
+  }
+ },
+ "trace-search.mp4": {
+  "shows": "Searching traces, 16.5 seconds. 0.4 to 3 s: a list of 11 runs with the question each one got. 3.5 to 5 s: refund is typed in the search box. 7.9 s: Enter is pressed. 8.2 to 12.9 s: one run is left, What is our refund window?, with the steps that match: answer_from_docs, embed_query, vector_search, llama-3.3-70b. From 13.4 s the search is cleared and all 11 are back. The search box moves left when the result comes, so use the place for the right time. A caption bar sits at 91 to 97% down.",
+  "topic": [
+   "search",
+   "traces"
+  ],
+  "places": {
+   "search box while typing, from 5 to 7.7 s": [
+    0.603,
+    0.015,
+    0.232,
+    0.05
+   ],
+   "search box with the result, from 8.4 to 12.8 s": [
+    0.525,
+    0.015,
+    0.235,
+    0.05
+   ],
+   "the run it found, from 8.4 to 12.8 s": [
+    0.795,
+    0.295,
+    0.135,
+    0.04
+   ],
+   "the steps that match, from 8.4 to 12.8 s": [
+    0.345,
+    0.325,
+    0.309,
+    0.07
+   ],
+   "list of questions, from 0.6 to 7.7 s": [
+    0.79,
+    0.29,
+    0.165,
+    0.505
+   ]
+  }
+ },
+ "trace-comment-add.mp4": {
+  "shows": "Commenting on a run, 38 seconds. 0.5 to 3.9 s: the output Spawn one researcher per provider, in parallel. is selected and a menu offers Ask neat AI and Comment. 4.1 to 14 s: the comment is typed: Output names no provider. Expected: a comparison of all three. @Review Agent (complete from 12 s). 30 to 34.5 s: a second comment is typed on the step lookup_customer. 35 to 37.6 s: it is posted: This tool returned no customer for a valid ID. The run is in view from 4.5 s: 12 steps, planner, three researchers, synthesizer. Avoid 14.1 to 19.6 s: the posted comment shows twice. A caption bar sits at 91 to 97% down.",
+  "topic": [
+   "comments",
+   "traces",
+   "team"
+  ],
+  "places": {
+   "comment menu, from 2.3 to 3.8 s": [
+    0.275,
+    0.655,
+    0.2,
+    0.075
+   ],
+   "the comment typed, from 12.2 to 13.8 s": [
+    0.712,
+    0.853,
+    0.265,
+    0.065
+   ],
+   "the passage it is about, from 5 to 13.8 s": [
+    0.71,
+    0.8,
+    0.24,
+    0.05
+   ],
+   "steps of the run, from 4.6 to 37.5 s": [
+    0.135,
+    0.23,
+    0.28,
+    0.418
+   ],
+   "second comment posted, from 35.3 to 37.5 s": [
+    0.71,
+    0.09,
+    0.275,
+    0.075
+   ]
+  }
+ },
+ "trace-comment-reply.mp4": {
+  "shows": "Answering a comment on a run, 21.5 seconds. 1.6 to 5.8 s: the comments panel with two threads. From 5.9 s one thread is open. 6 to 10.5 s: a reply is typed. 11 s: it is posted: Confirmed on 3 more runs. The planner drops the provider list. 14.8 to 17 s: the emoji picker. 18.1 to 20.8 s: a thumbs up with the number 1 on the first comment. Both comments are by the same demo user, Review Agent, so do not say that two people talk. A caption bar sits at 91 to 97% down.",
+  "topic": [
+   "comments",
+   "team",
+   "traces"
+  ],
+  "places": {
+   "first comment, from 7 to 13.5 s": [
+    0.71,
+    0.145,
+    0.275,
+    0.12
+   ],
+   "the reply being typed, from 9 to 10.7 s": [
+    0.712,
+    0.845,
+    0.268,
+    0.068
+   ],
+   "the reply posted, from 11.3 to 14.4 s": [
+    0.71,
+    0.36,
+    0.275,
+    0.12
+   ],
+   "thumbs up, from 18.3 to 20.7 s": [
+    0.738,
+    0.205,
+    0.242,
+    0.1
+   ]
+  }
+ },
+ "trace-timeline.mp4": {
+  "shows": "Three ways to read one run, 24.7 seconds. 1.6 to 6.4 s: the steps with a timeline below: research_and_synthesize, planner, researcher_gcp and more, each with a bar for when it ran. 8.2 to 12.9 s: a graph of which agent called which tool. 13.5 to 16.8 s: the pointer is on the claude-sonnet-4-5 step. 17.2 to 19.6 s: its input and output. 20.5 to 23.9 s: its attributes: prompt 124, completion 87, total 211 tokens. The answer about AWS prices is demo text: never repeat it as a fact. 1152 wide. A caption bar sits at 90 to 96% down.",
+  "topic": [
+   "traces",
+   "timeline",
+   "graph",
+   "tokens"
+  ],
+  "places": {
+   "timeline of the steps, from 2 to 6.3 s": [
+    0.07,
+    0.728,
+    0.407,
+    0.16
+   ],
+   "steps of the run, from 0.7 to 6.3 s": [
+    0.29,
+    0.23,
+    0.275,
+    0.405
+   ],
+   "graph of the steps, from 8.4 to 12.8 s": [
+    0.65,
+    0.13,
+    0.34,
+    0.415
+   ],
+   "input and output, from 17.5 to 19.4 s": [
+    0.642,
+    0.14,
+    0.308,
+    0.205
+   ],
+   "tokens, from 21 to 23.8 s": [
+    0.642,
+    0.65,
+    0.2,
+    0.18
+   ]
+  }
+ },
+ "traces-view.mp4": {
+  "shows": "From a list of runs to one step, 28.6 seconds. 0.5 to 3.4 s: a list of 11 runs. 3.7 to 5.6 s: the time menu, 14 days chosen. 7.1 to 9.9 s: the Workflow filter; orchestrator-parallel is ticked at 8.5 s. 11 to 13.8 s: one run is left. 14.7 to 17.5 s: the run is open: 12 steps, 23s. 18.8 to 24 s: an outline of the run at the left. 21.7 to 27.8 s: the step query_knowledge_base is open: input AWS pricing, output ok. 1152 wide. A caption bar sits at 90 to 96% down.",
+  "topic": [
+   "traces",
+   "filters",
+   "steps"
+  ],
+  "places": {
+   "time menu, from 3.9 to 5.5 s": [
+    0.525,
+    0.07,
+    0.12,
+    0.455
+   ],
+   "workflow filter menu, from 7.4 to 9.8 s": [
+    0.364,
+    0.112,
+    0.158,
+    0.385
+   ],
+   "filter in use, from 10.6 to 13.7 s": [
+    0.362,
+    0.077,
+    0.165,
+    0.046
+   ],
+   "steps of the run, from 14.9 to 21.4 s": [
+    0.29,
+    0.195,
+    0.275,
+    0.45
+   ],
+   "outline of the run, from 19 to 23.9 s": [
+    0.07,
+    0.078,
+    0.175,
+    0.405
+   ],
+   "opened step, from 22.2 to 27.7 s": [
+    0.342,
+    0.528,
+    0.255,
+    0.272
+   ]
+  }
+ },
+ "experiment-verdict.png": {
+  "shows": "The verdict page of an experiment whose new version was NOT kept. Video brief: keep the brief neutral. Keep A, Round 3, Goal not met. Text: Across three rounds no version of the neutral-voice change removed the advice failures, and the last one is a judge misreading. B against A: median time per case 9% less, cost per case run 4% less. Good for showing that a faster, cheaper idea is still turned down. Never say that this fix worked. Avoid the account name QA Throwaway.",
+  "topic": [
+   "experiments",
+   "verdict",
+   "honest result"
+  ],
+  "places": {
+   "keep version A": [
+    0.03,
+    0.48,
+    0.2,
+    0.1
+   ],
+   "why version A stays": [
+    0.025,
+    0.71,
+    0.385,
+    0.18
+   ],
+   "round three in the list": [
+    0.58,
+    0.34,
+    0.215,
+    0.09
+   ],
+   "time and cost of B against A": [
+    0.44,
+    0.51,
+    0.17,
+    0.185
+   ]
+  }
+ },
+ "experiment-results.png": {
+  "shows": "The results table of the same experiment, versions A and B side by side: four dots per check, green for pass and orange for fail. Both miss one on avoiding advice, and B newly fails 1 elsewhere. A takes 19.8 s and $0.0094, B takes 18.1 s and $0.0090. All the steps at the right are done: set up, run A, run B, judge, detections. B was not kept.",
+  "topic": [
+   "experiments",
+   "grades",
+   "compare"
+  ],
+  "places": {
+   "version A grades": [
+    0.415,
+    0.02,
+    0.11,
+    0.485
+   ],
+   "version B grades": [
+    0.695,
+    0.02,
+    0.11,
+    0.485
+   ],
+   "B newly fails one": [
+    0.055,
+    0.69,
+    0.131,
+    0.055
+   ],
+   "B time and cost": [
+    0.69,
+    0.525,
+    0.12,
+    0.125
+   ]
+  }
+ },
+ "experiments-list.png": {
+  "shows": "The list of experiments: All 7, In progress 3, Finished 4. Rows named Video brief: ..., with the words Planning or Finished, via Claude Code, and a result such as Keep A, Goal not met. The black New experiment button is at the top right. A wide, low picture.",
+  "topic": [
+   "experiments",
+   "list"
+  ],
+  "places": {
+   "new experiment button": [
+    0.795,
+    0.02,
+    0.145,
+    0.095
+   ],
+   "kept version A": [
+    0.812,
+    0.48,
+    0.085,
+    0.11
+   ],
+   "one experiment": [
+    0.01,
+    0.47,
+    0.342,
+    0.12
+   ],
+   "status of each experiment": [
+    0.355,
+    0.33,
+    0.09,
+    0.55
+   ]
+  }
+ },
+ "experiment-new-menu.png": {
+  "shows": "The same list with the New experiment menu open: Start an experiment from Claude Code, Codex and more, with the start of a prompt and a Copy prompt button. A wide, low picture.",
+  "topic": [
+   "experiments",
+   "coding agents",
+   "start"
+  ],
+  "places": {
+   "start from your coding tool": [
+    0.655,
+    0.11,
+    0.285,
+    0.37
+   ],
+   "copy prompt button": [
+    0.735,
+    0.31,
+    0.125,
+    0.1
+   ],
+   "new experiment button": [
+    0.795,
+    0.02,
+    0.145,
+    0.095
+   ]
+  }
+ },
+ "langfuse-import.png": {
+  "shows": "Settings, Integrations: Langfuse, Import traces from your Langfuse project. Region Europe, empty fields for the Public Key and Secret Key, and a black Connect Langfuse button. A small picture, 917 wide, so close-ups are soft. It does not show an import running or finished.",
+  "topic": [
+   "import",
+   "integrations",
+   "langfuse"
+  ],
+  "places": {
+   "title": [
+    0.265,
+    0.095,
+    0.345,
+    0.11
+   ],
+   "the two keys": [
+    0.245,
+    0.56,
+    0.27,
+    0.265
+   ],
+   "connect button": [
+    0.5,
+    0.825,
+    0.18,
+    0.09
+   ],
+   "integrations in the menu": [
+    0.02,
+    0.375,
+    0.185,
+    0.065
+   ]
+  }
  }
 }

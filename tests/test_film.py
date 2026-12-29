@@ -12,7 +12,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 os.environ["NEATCONTENT_SKILL"] = "/nonexistent"
 
-from neatcontent import app, edit, feedback, film, filmkit, jobs, people  # noqa: E402
+from neatcontent import app, crew, edit, feedback, film, filmkit, jobs, people  # noqa: E402
 from tests.test_bot import EVENT, FakeSlack  # noqa: E402
 from tests.test_feedback import buttons, click  # noqa: E402
 
@@ -150,8 +150,10 @@ class FilmTests(unittest.TestCase):
         clip.write_bytes(b"x")
         s = {"kind": "screen", "file": "screens/experiment-race.mp4", "clip": clip, "size": (1600, 900), "look": [], "speed": 2, "from_second": 1, "text": "", "who": "", "lead": 0, "dur": 2}
         shots = [{**s, "at": 0}, {**s, "at": 2, "from_second": 0}, {**s, "at": 4, "from_second": 0}]
-        page, _ = edit.compose(self.plan(), shots, self.home / "edit")
-        html = (page / "index.html").read_text()
+        for i, s in enumerate(shots, 1):
+            s |= {"n": i, "scene": "Race", "enter": "cut"}
+        scenes, _ = edit.compose(self.plan(), shots)
+        html = (edit.page(scenes[0], self.home / "edit") / "index.html").read_text()
         for start in ('data-media-start="1"', 'data-media-start="5"', 'data-media-start="9"'):
             self.assertIn(start, html)
 
@@ -320,7 +322,7 @@ class FilmTests(unittest.TestCase):
         film.on_press(self.bot, click(self.slack, film.MAKE))
         out = self.home / "f.mp4"
         out.write_bytes(b"film")
-        with mock.patch.object(filmkit, "make", return_value=(out, [2], ["nobody is heard at 3.0 s"])):
+        with mock.patch.object(filmkit, "make", return_value={"film": out, "sound": out, "shots": [], "stills": [2], "wrong": ["nobody is heard at 3.0 s"]}), mock.patch.object(crew, "judge", return_value=[]):
             film.work(self.bot, self.bot.films.get(timeout=5))
         self.assertEqual([kw for kind, kw in self.slack.calls if kind == "upload"][-1]["file_uploads"][0]["filename"], "be-nicer.mp4")
         self.assertEqual(buttons(self.slack)[-4:], ["Approve", "\U0001F44D Like", "\U0001F44E Dislike", "Give feedback"])
@@ -376,9 +378,9 @@ class FilmTests(unittest.TestCase):
 
     def test_the_cut_holds_every_shot_and_no_plan_text_becomes_code(self):
         plan, shots = self.shots()
-        page, cues = edit.compose(plan, shots, self.home / "edit")
-        html = (page / "index.html").read_text()
-        for part in ("Same bug again.", "&lt;b&gt;", "neatlogs.com", 'id="c2"', 'data-composition-id="main"'):
+        scenes, cues = edit.compose(plan, shots)
+        html = "".join((edit.page(p, self.home / "edit") / "index.html").read_text() for p in scenes)
+        for part in ("Same bug again.", "&lt;b&gt;", "neatlogs.com", 'id="c0"', 'data-composition-id="main"'):
             self.assertIn(part, html)
         self.assertNotIn("<b></", html.replace("<b style", ""))
         self.assertEqual({c for c, _ in cues}, {"hit", "whoosh", "click", "tick", "win", "riser"})

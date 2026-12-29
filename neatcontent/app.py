@@ -20,7 +20,7 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
-from . import choices, edit, feedback, film, jobs, learn, mcp, personas, progress, slackui
+from . import choices, crew, edit, feedback, film, jobs, learn, mcp, personas, progress, slackui
 from .store import Store
 
 log = logging.getLogger("neatcontent")
@@ -318,7 +318,9 @@ class Bot:
             watcher = threading.Thread(target=watch, daemon=True)
             watcher.start()
             kwargs = {"runner": self.runner} if self.runner else {}
-            result = jobs.run_job(job, self.home, context=self.context(job), progress=path, **kwargs)
+            context = self.context(job)
+            notes = film.who_is_there(self.home, job.user, job.user_name) + crew.scout(job, self.home, context, path, self.runner)
+            result = jobs.run_job(job, self.home, context=context, progress=path, notes=notes, **kwargs)
             done.set()
             watcher.join(timeout=5)
             key = f"{job.channel}:{job.ts or job.thread}"
@@ -331,7 +333,7 @@ class Bot:
                 film.show_plan(self, job, result, plan)
                 return result
             doc = choices.load(result.out_dir) if result.out_dir else {}
-            options = bool(doc.get("choices"))  # a pick between drafts comes first; the verdict buttons after it
+            options = bool(doc.get("choices") or doc.get("questions"))  # a pick between drafts comes first; the verdict buttons after it
             is_draft = bool(result.ok and not options and (result.drafts or result.files or "```" in result.reply))
             if result.ok and result.drafts and not options:  # options and half-written files are not drafts
                 self.store.save_drafts(job.user, job.channel, job.thread, result.debug.get("run", 0),
@@ -398,6 +400,10 @@ class Bot:
                                              blocks=feedback.remember_blocks(rule_id, rule))
             except Exception as error:
                 log.warning("remember question refused: %s", slackui._err(error))
+        if doc.get("questions"):
+            text, blocks = choices.ask(doc["questions"], job.user)
+            self.client.chat_postMessage(channel=job.channel, thread_ts=job.thread, text=text, blocks=blocks)
+            return
         if doc.get("choices"):
             text, blocks = choices.message(doc, file_ids, job.user)
             for attempt in range(5):  # a just-uploaded file needs a moment before an image block takes it
@@ -443,6 +449,34 @@ class Bot:
         self.on_mention({"user": user, "channel": channel, "ts": str(action.get("action_ts") or message.get("ts")),
                          "thread_ts": thread, "team": (body.get("team") or {}).get("id", ""),
                          "text": f"(picked {label}) {action.get('value', '')}"})
+
+    def on_answers(self, body: dict) -> None:
+        """Go on under our questions: show what was chosen, then start the next round with it."""
+        action = (body.get("actions") or [{}])[0]
+        if action.get("action_id") != choices.GO:
+            return  # choosing an answer is not sending it
+        user = (body.get("user") or {}).get("id", "")
+        channel = (body.get("channel") or {}).get("id") or (body.get("container") or {}).get("channel_id")
+        message = body.get("message") or {}
+        thread = message.get("thread_ts") or message.get("ts")
+        if not channel or not thread or not may_ask(user):
+            return
+        if action.get("value") != user:
+            self.whisper(channel, thread, user, NOT_YOURS)
+            return
+        once = jobs.plain_dir(jobs.thread_dir(jobs.Job(channel=channel, thread=thread, user=user, text=""), self.home) / "answered") / jobs.safe(str(message.get("ts")))
+        try:
+            once.touch(exist_ok=False)  # two quick presses are one answer
+        except FileExistsError:
+            return
+        chosen = choices.answers(body)
+        try:
+            self.client.chat_update(channel=channel, ts=message.get("ts"), text="Answered",
+                                    blocks=[{"type": "section", "text": {"type": "plain_text", "text": f"{q}\n\u2192 {a}"[:2900]}} for q, a in chosen])
+        except Exception as error:
+            log.warning("could not mark the answers: %s", slackui._err(error))
+        self.on_mention({"user": user, "channel": channel, "ts": str(action.get("action_ts") or message.get("ts")), "thread_ts": thread,
+                         "team": (body.get("team") or {}).get("id", ""), "text": "(picked answers) " + " ".join(f"{q} {a}." for q, a in chosen)})
 
     def on_feedback(self, body: dict) -> None:
         """A press on Approve / Like / Dislike / Give feedback, on a reason, or on Remember / No / Undo."""
@@ -633,6 +667,11 @@ def main() -> None:
     def choice(ack, body):
         ack()
         bot.on_choice(body)
+
+    @app.action(_re.compile(choices.ASKS))
+    def answered(ack, body):
+        ack()
+        bot.on_answers(body)
 
     @app.action(_re.compile(feedback.PATTERN))
     def pressed(ack, body):
