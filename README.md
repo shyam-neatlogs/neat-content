@@ -3,6 +3,8 @@
 A Slack bot that writes posts, threads, blogs and scripts in the voice of the person who asked.
 Built the same way as designbot: a Slack Socket Mode listener that runs headless Claude Code once per request.
 
+**Picking this up? Start with [HANDOVER.md](HANDOVER.md):** current status, every component, what is left and how to do it.
+
 ## Run it on a laptop
 
 1. Create the Slack app from `slack-app-manifest.yaml` (the steps are at the top of that file).
