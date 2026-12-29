@@ -1,0 +1,29 @@
+#!/bin/bash
+# Single local test identity. Never start the Slack listener or read its credentials.
+set -euo pipefail
+umask 077
+cd "$(dirname "$0")/.."
+export NEATCONTENT_HOME="$PWD/data/pilot" NEATCONTENT_ALLOWED_USERS=ULOCAL
+export NEATCONTENT_ENGINE=1 NEATCONTENT_MODEL=sonnet NEATCONTENT_MCP_PORT=8765
+unset SLACK_BOT_TOKEN SLACK_APP_TOKEN NEAT_CONTENT_TOKEN
+python=(uv run --isolated --python 3.12 --with-requirements requirements.txt python -B)
+case "${1:-}" in
+  check) exec "${python[@]}" scripts/check_sandbox.py ;;
+  start) exec "${python[@]}" scripts/mcp_console.py ;;
+  client)
+    secrets="$NEATCONTENT_HOME/secrets"
+    "${python[@]}" scripts/mcp_token.py --user ULOCAL --dir "$secrets" --days 1 >/dev/null
+    NEAT_CONTENT_TOKEN=$(cat "$secrets/mcp-ULOCAL.token")
+    export NEAT_CONTENT_TOKEN
+    cd clients/claude
+    shift
+    exec claude --strict-mcp-config --mcp-config "$PWD/.mcp.json" "$@"
+    ;;
+  press)
+    case "${2:-}" in
+      Remember|Skip|Undo) exec "${python[@]}" scripts/ask.py --thread mcp-console --user ULOCAL --press "$2" ;;
+      *) echo 'Choose Remember, Skip or Undo for the latest local review.' >&2; exit 2 ;;
+    esac ;;
+  revoke) exec "${python[@]}" scripts/mcp_token.py --user ULOCAL --dir "$NEATCONTENT_HOME/secrets" --revoke ;;
+  *) echo 'Usage: scripts/local-pilot check | start | client | press LABEL | revoke' >&2; exit 2 ;;
+esac

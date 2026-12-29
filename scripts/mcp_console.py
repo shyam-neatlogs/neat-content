@@ -18,7 +18,25 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "scripts"))
 from ask import Console  # noqa: E402
-from neatcontent import app, jobs, mcp  # noqa: E402
+from neatcontent import app, engine, jobs, mcp  # noqa: E402
+
+
+class PilotConsole(Console):
+    """Private single-user console. Keep review buttons in the CLI journal, never in another brief."""
+
+    def __init__(self, names, history):
+        super().__init__(names, history)
+        self.threads = {}
+
+    def chat_postMessage(self, **kw):
+        ret = super().chat_postMessage(**kw)
+        thread = kw.get("thread_ts") or ret["ts"]
+        self.threads.setdefault((kw.get("channel"), thread), []).append(
+            {"user": "BOT", "bot_id": "B1", "ts": ret["ts"], "text": kw.get("text", "")})
+        return ret
+
+    def conversations_replies(self, **kw):
+        return {"messages": list(self.threads.get((kw["channel"], kw["ts"]), []))}
 
 
 def main() -> int:
@@ -32,8 +50,12 @@ def main() -> int:
         print(problem)
         return 1
     (home / "cli").mkdir(parents=True, exist_ok=True)
-    bot = app.Bot(Console({}, home / "cli" / "mcp-console.jsonl"), home)
+    if engine.enabled() and len(app.allowed_users() or ()) != 1:
+        parser.error("Set NEATCONTENT_ALLOWED_USERS to a single local user ID for the pilot console.")
+    console = PilotConsole if engine.enabled() else Console
+    bot = app.Bot(console({}, home / "cli" / "mcp-console.jsonl"), home)
     bot.me = "BOT"
+    bot.local_console = True
     server = mcp.serve(mcp.Api(bot), a.port)
     threading.Thread(target=bot.worker, daemon=True, name="jobs").start()
     print(f"MCP on http://127.0.0.1:{a.port}/mcp (Ctrl-C to stop)", flush=True)

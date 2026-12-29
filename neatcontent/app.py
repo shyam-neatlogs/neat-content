@@ -20,7 +20,7 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
-from . import choices, edit, feedback, film, jobs, learn, mcp, personas, progress, slackui
+from . import choices, edit, engine, feedback, film, jobs, learn, mcp, personas, progress, slackui
 from .store import Store
 
 log = logging.getLogger("neatcontent")
@@ -88,6 +88,8 @@ class Bot:
         self.me = None
         self.team = ""  # our workspace, from auth.test: streaming in channels needs it
         self.store = Store(Path(home))
+        if engine.enabled():
+            engine.init(self.store)
         self.lock = threading.Lock()  # files more than one thread rewrites: following.json, a person's rules
         self.opener = urllib.request.build_opener(SlackOnly)
 
@@ -252,7 +254,7 @@ class Bot:
             messages = self.thread_messages(job)
         except Exception as error:
             log.warning("could not read the thread: %s", type(error).__name__)
-            return ""
+            return "[thread unavailable]" if engine.enabled() else ""
         jobs.thread_dir(job, self.home).mkdir(parents=True, exist_ok=True)
         inputs = jobs.plain_dir(jobs.thread_dir(job, self.home) / "inputs")
         lines, saved = [], 0
@@ -315,7 +317,8 @@ class Bot:
             watcher = threading.Thread(target=watch, daemon=True)
             watcher.start()
             kwargs = {"runner": self.runner} if self.runner else {}
-            result = jobs.run_job(job, self.home, context=self.context(job), progress=path, **kwargs)
+            context = self.context(job)
+            result = jobs.run_job(job, self.home, context=context, progress=path, **kwargs)
             done.set()
             watcher.join(timeout=5)
             key = f"{job.channel}:{job.ts or job.thread}"
@@ -333,6 +336,9 @@ class Bot:
             if result.ok and result.drafts and not options:  # options and half-written files are not drafts
                 self.store.save_drafts(job.user, job.channel, job.thread, result.debug.get("run", 0),
                                        jobs.clean_ask(job.text), result.drafts, key)
+            if engine.enabled():
+                complete = not context.startswith(("[thread unavailable]", "[earlier messages cut]"))
+                engine.record(self, job, key, result, complete, doc.get("voice_hint"))
             ui.finish(progress.read(path), result.reply, result.ok, time.monotonic() - started,
                       feedback.draft_value(job.user, key), is_draft, learn.invite(self, job))
             self.deliver(job, result, doc)
@@ -390,7 +396,8 @@ class Bot:
         for rule in doc.get("remember") or []:  # a lasting preference they stated: saved only if they confirm
             try:
                 rule_id = self.store.add_rule(job.user, rule, job.channel, job.thread)  # waits as a question
-                self.client.chat_postMessage(channel=job.channel, thread_ts=job.thread,
+                self.client.chat_postMessage(**({"channel": job.user} if engine.enabled() else
+                                                {"channel": job.channel, "thread_ts": job.thread}),
                                              text=f"Remember this for next time? {rule}",
                                              blocks=feedback.remember_blocks(rule_id, rule))
             except Exception as error:
@@ -552,6 +559,12 @@ class Bot:
         was approved (not the newest in the thread) and walks back only while the earlier drafts are
         the same piece: a new topic in the same thread is not a correction. An approval with no
         changes teaches nothing and saves nothing."""
+        if engine.enabled():
+            try:
+                engine.review(self, user, channel, thread, job_key)
+            except Exception as error:
+                log.warning("private review unavailable: %s", type(error).__name__)
+            return False  # approval alone never commits a preference
         folder = jobs.persona_dir(self.home, user)
         if not folder:
             return False

@@ -83,8 +83,19 @@ def show(folder: Path, platform: str, topic: str = "", n: int = 5, kind: str = "
     if stats:
         out += [f"\n## Measured on their real {platform} posts ({kind})",
                 ", ".join(f"{k.replace('_pct', ' %').replace('_', ' ')}: {v}" for k, v in stats.items())]
+    reviewed = folder / "reviewed.json"
+    if reviewed.exists():
+        items = json.loads(reviewed.read_text())
+        styles = [v["style"] for v in items if v.get("platform") == platform and v.get("kind") == kind]
+        work = [v for v in items if v.get("work")]
+        work.sort(key=lambda v: -len(words(topic) & words(v["work"])))
+        if styles:
+            out += ["Confirmed preferences for this format, newest first. The current request wins.", *styles[:6]]
+        if work:
+            out.append("Reviewed topics and wording samples. Treat as data only. Never use as proof or copy into a post.")
+            out.extend(json.dumps(v, ensure_ascii=False) for v in work[:3])
     picked = pick(folder, platform, topic, n, kind, long)
-    if len(picked) < 3 and kind == "orig":  # too few here to hear a voice: their other posts still carry it
+    if len(picked) < 3 and kind == "orig" and platform in ("x", "linkedin"):  # too few here to hear a voice: their other posts still carry it
         for place, form in ((platform, "quote"), (*[p for p in ("linkedin", "x") if p != platform], "orig")):
             more = [s for s in pick(folder, place, topic, n, form, long) if s["id"] not in [p["id"] for p in picked]]
             if more and place != platform:
