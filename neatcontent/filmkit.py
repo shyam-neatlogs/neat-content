@@ -10,6 +10,7 @@ import base64
 import hashlib
 import json
 import logging
+import math
 import os
 import re
 import subprocess
@@ -20,7 +21,7 @@ import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from . import edit, jobs
+from . import direction, edit, jobs, lettering, people
 from .kept import Kept, key
 from .live import DONE, FAILED, NOW, Watch
 
@@ -277,6 +278,9 @@ def gather(work, items: list, watch: Watch, label, tool: str, workers: int = 8, 
                 watch.part(i, label(i), DONE)
                 watch.log(f"{head}: ready" + (f" after {took:.0f} s" if took >= 1 else ", kept from before"))
                 return out
+            except RejectedClip:
+                watch.log(f"{head}: using the still after two clips with lettering")
+                break
             except Exception as error:  # models refuse now and then for no reason that lasts
                 log.warning("part %s, try %s: %s", i, attempt, str(error)[:300])
                 if attempt == 1:
@@ -301,11 +305,15 @@ DRAWN = ("talk", "action")  # everything else is a real screen or type, made by 
 
 
 # ---- voices, moving shots, sound -------------------------------------------------------------------
-def speak(line: str, how: str, voice: str, folder: Path, take: int = 0) -> tuple[Path, list]:
-    """One spoken line, and when each word starts and ends."""
-    text = line
+def pronounce(text: str) -> str:
     for word, said in SAY.items():
         text = re.sub(rf"\b{word}\b", said, text, flags=re.I)
+    return text
+
+
+def speak(line: str, how: str, voice: str, folder: Path, take: int = 0) -> tuple[Path, list]:
+    """One spoken line, and when each word starts and ends."""
+    text = pronounce(line)
     text = f"[{how}] {text}" if how else text
     out = place(folder, "voice", name(text, voice, SPEECH, *([take] if take else [])), ".wav")
     times = out.with_suffix(".json")
@@ -343,24 +351,15 @@ def length(path: Path) -> float:
     return int(h) * 3600 + int(m) * 60 + float(s)
 
 
-WRITING = 0.003  # measured on six real clips: clean ones up to 0.0001, ones with subtitles from 0.0077
+WRITING = 0.003  # fraction of a 640 x 120 reference band covered by aligned strokes
 
 
 def written(clip: Path, still: Path) -> float:
-    """How much of the lower part turned white that was not white in the picture we sent: subtitles nobody asked for."""
-    from PIL import Image, ImageChops
-    size, most = (640, 360), 0.0
-    with Image.open(still) as img:
-        before = img.convert("L").resize(size)
-    for part in (0.3, 0.6, 0.85):
-        shot = clip.with_name(f"{clip.stem}-look.png")
-        edit.ff("-ss", f"{length(clip) * part:.2f}", "-i", str(clip), "-frames:v", "1", "-vf", "scale=640:360", str(shot))
-        with Image.open(shot) as img:
-            now = img.convert("L")
-        shot.unlink()
-        new = ImageChops.multiply(now.point(lambda v: 255 if v > 225 else 0), before.point(lambda v: 255 if v < 150 else 0)).crop((0, 240, 640, 360))
-        most = max(most, new.histogram()[255] / (640 * 120))
-    return most
+    return lettering.added(clip, still)
+
+
+class RejectedClip(Exception):
+    """The two visual attempts have already been spent."""
 
 
 def seconds_of(shot: dict) -> int:
@@ -368,7 +367,8 @@ def seconds_of(shot: dict) -> int:
 
 
 def clip_key(shot: dict, still: Path, voice: Path | None) -> str:
-    return key(still.name, voice.name) if shot["kind"] == "talk" and voice else key(still.name, seconds_of(shot), shot["see"], shot["camera"])
+    action = (seconds_of(shot), shot["see"], shot["camera"])
+    return key("lettering-v2", still.name, voice.name if shot["kind"] == "talk" and voice else action)
 
 
 def moving(plan: dict, shot: dict, still: Path, voice: Path | None, folder: Path, kept: Kept | None = None) -> Path | None:
@@ -378,21 +378,26 @@ def moving(plan: dict, shot: dict, still: Path, voice: Path | None, folder: Path
     if had := kept.get("clip", what):
         return had
     take = kept.take("clip", what)
-    if talks:
-        for again in range(2 * take, 2 * take + 2):  # this model takes no words, and now and then it writes subtitles of its own into the picture
-            out = place(folder, "clips", name("talk", still.name, voice.name, "1080p", again), ".mp4")
-            fetch("flows/video", {"model_id": TALK, "image": inline(still), "audio": inline(voice), "resolution": "1080p"}, out)
-            marks = written(out, still)
-            if marks < WRITING:
-                return kept.put("clip", what, out)
-            log.warning("a talking shot came back with writing in it: %.4f", marks)
-        raise RuntimeError("the talking model wrote on the picture twice")  # a still with a slow zoom is better than nonsense words
     prompt = (f"{shot['see']} {shot['camera']}. The movement starts at once and something clearly changes. {plan['style']}. Faces, clothes and room stay "
               f"exactly as in the first frame. No writing, logos or captions appear.")
-    out = place(folder, "clips", name("move", still.name, prompt, seconds_of(shot), *([take] if take else [])), ".mp4")
-    return kept.put("clip", what, fetch("flows/video", {"model_id": MOVE, "prompt": prompt, "aspect_ratio": plan["ratio"], "duration_secs": seconds_of(shot),
-                                                        "resolution": "1080p", "generate_audio": False, "negative_prompt": "text, letters, captions, subtitles, logos, watermark",
-                                                        "start_frame": inline(still)}, out))
+    for attempt in range(2):
+        if talks:
+            out = place(folder, "clips", name("talk", still.name, voice.name, "1080p", 2 * take + attempt), ".mp4")
+            body = {"model_id": TALK, "image": inline(still), "audio": inline(voice), "resolution": "1080p"}
+        else:
+            salt = [take] if take else []
+            if attempt:
+                salt.append("retry")
+            out = place(folder, "clips", name("move", still.name, prompt, seconds_of(shot), *salt), ".mp4")
+            body = {"model_id": MOVE, "prompt": prompt, "aspect_ratio": plan["ratio"], "duration_secs": seconds_of(shot),
+                    "resolution": "1080p", "generate_audio": False, "negative_prompt": "text, letters, captions, subtitles, logos, watermark",
+                    "start_frame": inline(still)}
+        fetch("flows/video", body, out)
+        if written(out, still) < WRITING:
+            return kept.put("clip", what, out)
+        log.warning("shot %s came back with possible lettering", shot["n"])
+    raise RejectedClip()
+
 
 
 def sound(text: str, seconds: float, folder: Path, music: bool = False, take: int = 0) -> Path:
@@ -460,12 +465,40 @@ def timeline(plan: dict, parts: dict) -> list[dict]:
 STEPS = ["Characters", "Pictures", "Voices", "Moving shots", "Music and sounds", "Editor: cutting the film"]
 
 
+def badge(faces, person: str, folder: Path) -> Path | None:
+    """Only the specific drawing accepted in Slack. Never fetch a photo for a byline."""
+    from PIL import Image, ImageOps
+    member = people.known(faces.home).get(person, {})
+    sheet = member.get("sheet", "")
+    if not sheet or not re.fullmatch(re.escape(person) + r"-[a-f0-9]{16}\.png", sheet):
+        return None
+    source = faces.folder / sheet
+    if not source.is_file():
+        return None
+    out = place(folder, "badges", name(sheet, hashlib.sha256(source.read_bytes()).hexdigest()), ".jpg")
+    if not out.exists():
+        with Image.open(source) as img:
+            face = img.crop((0, 0, img.width // 2, img.height)).convert("RGB")
+            ImageOps.fit(face, (256, 256)).save(out, quality=94)
+    return out
+
+
+def timed_words(line: str, seconds: float) -> list:
+    words = line.split()
+    step = (seconds - .18) / max(len(words), 1)
+    return [(w, i * step, (i + 1) * step) for i, w in enumerate(words)]
+
+
 def make(plan: dict, folder: Path, thread: Path, voices: dict, number: int, watch: Watch, faces=None, tag: str = "") -> dict:
     """The whole film, or only what is new in it. `tag` tells a second round on the same plan from the first.
 
     Returns the film, its sound, its shots with their real times, the shots that had to stay still pictures, and what is
     measurably wrong with it."""
     from . import film
+    if error := direction.check(plan, people.known(faces.home) if faces else {}, voices, film.STOCK):
+        raise Trouble(error)
+    silent = plan.get("audio") == "captions"
+    cast = {c["name"]: c for c in plan["cast"]}
     kinds, kept = {s["n"]: s for s in plan["shots"]}, Kept(folder)
     drawn = [n for n, s in kinds.items() if s["kind"] in DRAWN]
     parts = {n: {} for n in kinds}
@@ -480,6 +513,12 @@ def make(plan: dict, folder: Path, thread: Path, voices: dict, number: int, watc
             if not real:
                 raise Trouble(f"The screen for scene \u201c{s['scene'] or s['n']}\u201d is gone. Attach it again and tell me to use it.")
             parts[n] = {"clip" if real.suffix.lower() in film.RECORDINGS else "still": real, "size": edit.size(real)}
+        if silent and s["line"]:
+            parts[n]["words"] = timed_words(s["line"], s["seconds"])
+        if plan.get("presentation") == "badges" and s["who"] and s["kind"] == "screen":
+            person = cast[s["who"]].get("person")
+            if person:
+                parts[n]["badge"] = badge(faces, person, folder)
     watch.step(0)
     for n in drawn:
         again(n, "picture", picture_of(plan, kinds[n]))
@@ -498,28 +537,37 @@ def make(plan: dict, folder: Path, thread: Path, voices: dict, number: int, watc
     lost = [n for n, p in stills.items() if not p]
     if lost:
         raise Trouble(f"I couldn't draw this: \u201c{short(kinds[lost[0]])}\u201d Press Make it to try again, or change what happens there.")
-    cast = {c["name"]: c for c in plan["cast"]}
-    fallback = voices.get("man") or next(iter(voices.values()), None)  # never a teammate's voice for somebody else, when we can help it
-    talking = [n for n, s in kinds.items() if s["line"]]
-    if talking and not fallback:
-        raise Trouble("No voice is set up yet, so I can't make a film where people speak.")
+    for n, still in stills.items():
+        if lettering.on_art(still) >= WRITING:
+            raise Trouble(f"Shot {n} may have lettering in its artwork. Ask for a new picture for that shot or use a real screen.")
+    talking = [n for n, s in kinds.items() if s["line"] and not silent]
+
+    def voice_key(n):
+        s = kinds[n]
+        return key(voice_of(plan, s), voices[cast[s["who"]]["voice"]]["voice_id"])
 
     def say(n: int):
-        s, what = kinds[n], voice_of(plan, kinds[n])
-        voice = voices.get((cast.get(s["who"]) or {}).get("voice", "")) or fallback
+        s, what = kinds[n], voice_key(n)
+        voice = voices[cast[s["who"]]["voice"]]
         wav, words = speak(s["line"], s["how"], voice["voice_id"], folder, kept.take("voice", what))
         return kept.put("voice", what, wav), words
 
     def said(n: int):
-        wav = kept.get("voice", voice_of(plan, kinds[n]))
+        wav = kept.get("voice", voice_key(n))
         return (wav, spoken(json.loads(wav.with_suffix(".json").read_text()))) if wav and wav.with_suffix(".json").is_file() else None
 
     watch.step(2)
     for n in talking:
-        again(n, "voice", voice_of(plan, kinds[n]))
+        again(n, "voice", voice_key(n))
     lines = gather(say, talking, watch, lambda n: f"{kinds[n]['who'] or 'Voice'}  \u201c{kinds[n]['line']}\u201d", f"the voice model ({SPEECH})", workers=3, had={n: said(n) for n in talking})
     if any(v is None for v in lines.values()):
         raise Trouble("The voices didn't answer. Press Make it to try again: the pictures are kept.")
+    for n, (_, aligned) in lines.items():
+        expected = pronounce(kinds[n]["line"])
+        if ([w for w, _, _ in aligned] != expected.split() or
+                any(not (0 <= a < b and math.isfinite(b)) or (i and a < aligned[i-1][1])
+                    for i, (_, a, b) in enumerate(aligned))):
+            raise Trouble(f"Shot {n} has incomplete voice timing. Request a new voice take for this line.")
     watch.step(3)
     keys = {n: clip_key(kinds[n], stills[n], lines[n][0] if n in lines else None) for n in drawn}
     for n in drawn:
@@ -529,7 +577,7 @@ def make(plan: dict, folder: Path, thread: Path, voices: dict, number: int, watc
     watch.step(4)
     for n in kinds:
         if n in stills:
-            parts[n] = {"still": stills[n], "clip": clips[n]}
+            parts[n] |= {"still": stills[n], "clip": clips[n]}
         if n in lines:
             parts[n] |= {"voice": lines[n][0], "words": lines[n][1]}
     shots = timeline(plan, parts)
@@ -542,8 +590,9 @@ def make(plan: dict, folder: Path, thread: Path, voices: dict, number: int, watc
     for s in shots:
         if s["sound"]:
             again(s["n"], "sound", key(s["sound"]))
+    track_key = key(plan["music"], "editorial") if direction.editorial(plan) else key(plan["music"])
     if "music" in plan.get("redo", []):
-        kept.again("music", key(plan["music"]), f"{plan.get('mark') or f'{number}{tag}'}:music")
+        kept.again("music", track_key, f"{plan.get('mark') or f'{number}{tag}'}:music")
     jobs_, had = {}, {}
     for i, s in enumerate(shots):
         if s["sound"]:
@@ -551,8 +600,9 @@ def make(plan: dict, folder: Path, thread: Path, voices: dict, number: int, watc
             had["effect", i] = heard_before(kept, "sound", key(s["sound"]), s["dur"])
     jobs_ |= {("kit", k): (lambda k=k: sound(*edit.KIT[k], (faces.folder if faces else folder) / "kit")) for k in sorted({c for c, _ in cues})}
     if plan["music"]:
-        what = key(plan["music"])
-        jobs_["music"] = lambda: kept.put("music", what, sound(f"{plan['music']}. Instrumental film score, {round(total)} seconds, starts at once, with one huge drop in the middle.",
+        what = track_key
+        prompt = plan["music"] if direction.editorial(plan) else f"{plan['music']}. Instrumental film score, {round(total)} seconds, starts at once, with one huge drop in the middle."
+        jobs_["music"] = lambda: kept.put("music", what, sound(prompt,
                                                                total * 1.5, folder, True, kept.take("music", what)))
         track = kept.get("music", what)
         had["music"] = track if track and length(track) >= total + 1 else None

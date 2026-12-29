@@ -24,7 +24,7 @@ REASONS = [
 
 FILM_REASONS = [
     ("Weak story", "The story of the film does not work. Keep the subject and write a stronger one: a clearer problem in the first "
-                   "second, a real turn, a better last joke. Write the whole new plan."),
+                   "second, a real turn, and an honest ending. Only keep a joke if it helps. Write the whole new plan."),
     ("Looks wrong", "The film does not look right. Keep the story and the words, and change what we see: places, light, framing, action."),
     ("Voice or sound is off", "The words or the sound are off. Keep the pictures word for word, and rewrite the lines, how they are said, the "
                               "sounds and the music."),

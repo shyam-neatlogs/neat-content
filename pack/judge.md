@@ -5,6 +5,10 @@ middle, its end), what every shot should be, how the real people are drawn, and 
 before you answer. You may only read.
 
 Send back only what somebody who scrolls past would notice at once, or what is not true:
+- For screens or badges, the evidence should be legible at phone size. Check the crop against the source and verify denominators,
+  remaining failures and release status. A speaker badge may be just an initial. A requested closing portrait replaces the inset.
+- Captions appear once. Flag invented lettering, cut words and duplicate or disappearing phrases with the shot number.
+  A captions-only cut is intentionally silent. Always send a questionable claim to human review. Never rewrite a speaker's words.
 - The wrong person, a missing or extra person, a face, hair or glasses that change, a hand or body that is broken.
 - The shot does not show what it should, so the story cannot be followed.
 - Writing, logos or app screens that the drawing model invented. Our product is only ever seen in shots of kind `screen`.

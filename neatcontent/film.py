@@ -16,10 +16,11 @@ import re
 import time
 from pathlib import Path
 
-from . import crew, edit, feedback, filmkit, jobs, live, people, slackui
+from . import crew, direction, edit, feedback, filmkit, jobs, live, people, slackui
 
 log = logging.getLogger("neatcontent.film")
 
+REVIEW, DECLINE = "neatcontent_film_review", "neatcontent_film_decline"
 MAKE = "neatcontent_film_make"
 PATTERN = r"^neatcontent_film_"
 KINDS = ("film", "face")  # jobs that wait in the film line, not in the line for drafts
@@ -64,7 +65,7 @@ def voices(home: Path) -> dict:
 def who_is_there(home: Path, user: str, name: str) -> str:
     """For the writer: who may be in a film as themself today, and which voices there are."""
     team, theirs = people.known(home), [v for v in voices(home) if v not in STOCK]
-    rows = [f"- `{k}`: {v.get('name', k)}, {v.get('looks', '')}. {'Has a voice of their own.' if k in theirs else 'No voice of their own: give them a stock voice.'}" for k, v in team.items()]
+    rows = [f"- `{k}`: {v.get('name', k)}, {v.get('looks', '')}. {'Has a voice of their own.' if k in theirs else 'Use captions only. No voice of their own.'}" for k, v in team.items()]
     me = people.of(home, user)
     return ("If this is about a film. Teammates who may be in it as themselves (`person`):\n" + ("\n".join(rows) or "- nobody yet") +
             f"\nThe person who asked is {f'`{me}`' if me else f'{name or user}, who is not on the list: do not put them in as themself'}."
@@ -131,14 +132,21 @@ def read(path: Path, allowed: dict, folder: Path | None = None, faces: dict | No
         return None
     if not isinstance(doc, dict) or not isinstance(doc.get("shots"), list):
         return None
+    brief = direction.brief(doc)
     cast = []
     for c in (doc.get("cast") if isinstance(doc.get("cast"), list) else [])[:6]:
         if isinstance(c, dict) and words(c.get("name"), 40):
             who = words(c.get("person"), 40).lower()
-            who = who if who in (faces or {}) else ""
+            unavailable = who and who not in (faces or {})
+            who = "" if unavailable else who
             voice = words(c.get("voice"), 40).lower() or who
             cast.append({"name": words(c["name"], 40), "person": who, "looks": (faces[who].get("looks") if who else "") or words(c.get("looks"), 300),
                          "voice": voice if voice in allowed else "", "role": words(c.get("role"), 40)})
+            if unavailable or c.get("unavailable"):
+                cast[-1]["unavailable"] = True
+    if not brief and any(c["person"] or c.get("unavailable") for c in cast):
+        style = "illustrated" if any(isinstance(s, dict) and s.get("kind") in filmkit.DRAWN for s in doc["shots"]) else "badges"
+        brief = direction.brief({"format": "team", "presentation": style})
     names = {c["name"].lower(): c["name"] for c in cast}
     shots, at, missing = [], 0.0, []
     for s in doc["shots"][:MAX_SHOTS]:
@@ -146,7 +154,7 @@ def read(path: Path, allowed: dict, folder: Path | None = None, faces: dict | No
             continue
         see, tell = words(s.get("see"), 600), words(s.get("tell"), 220)
         line, who = words(s.get("line"), 300), names.get(words(s.get("who"), 40).lower(), "")
-        if line and not who and cast:
+        if line and not brief and not s.get("who") and len(cast) == 1:
             who = cast[0]["name"]
         kind = s.get("kind") if s.get("kind") in SHOTS else ("talk" if line else "action")
         kind = "action" if kind == "talk" and not (line and who) else kind
@@ -169,6 +177,17 @@ def read(path: Path, allowed: dict, folder: Path | None = None, faces: dict | No
         if at + seconds > MAX_SECONDS + 15:  # a little over is better than a story without its end
             break
         real = kind == "screen"
+        if real and direction.editorial(brief):
+            if brief["presentation"] == "badges" and s.get("portrait") is True and file.endswith(PICTURES):
+                extra["portrait"] = True
+            extra["label"] = words(s.get("label"), 35)
+            marks = s.get("milestones")
+            if (isinstance(marks, list) and 2 <= len(marks) <= 3 and file.endswith(PICTURES) and
+                    not extra.get("portrait") and all(isinstance(m, dict) and words(m.get("label"), 10)
+                    and type(m.get("value")) is int and 0 <= m["value"] <= 9999 for m in marks)):
+                extra["milestones"] = [{"label": words(m["label"], 10), "value": m["value"]} for m in marks]
+            extra["headline"] = words(s.get("headline"), 55) or text
+            text = ""
         if (zoom := number(s.get("zoom"), 0, 1.5, 1)) != 1:
             extra["zoom"] = zoom
         if redo := [r for r in REDO if isinstance(s.get("redo"), list) and r in s["redo"]]:
@@ -186,7 +205,7 @@ def read(path: Path, allowed: dict, folder: Path | None = None, faces: dict | No
         at += seconds
     if len(shots) < 2:
         return None
-    extra = {}
+    extra = dict(brief)
     captions, levels = doc.get("captions"), doc.get("levels")
     if isinstance(captions, dict) and (captions.get("show") is False or number(captions.get("size"), 0.6, 1.6, 1) != 1):
         extra["captions"] = {"show": captions.get("show") is not False, "size": number(captions.get("size"), 0.6, 1.6, 1)}
@@ -198,10 +217,20 @@ def read(path: Path, allowed: dict, folder: Path | None = None, faces: dict | No
             extra["mark"] = doc["mark"]
     needs = [words(n, 200) for n in (doc.get("needs") if isinstance(doc.get("needs"), list) else []) if words(n, 200)][:4]
     needs = ([f"{NO_SCREEN} \u201c{m}\u201d. Attach it as a PNG, JPG, MP4, MOV or WEBM." for m in missing] + needs)[:4]
-    return {"title": words(doc.get("title"), 80) or "Untitled film", "idea": words(doc.get("idea"), 400), "seconds": at,
+    plan = {"title": words(doc.get("title"), 80) or "Untitled film", "idea": words(doc.get("idea"), 400), "seconds": at,
             "ratio": "9:16" if doc.get("ratio") == "9:16" else "16:9", "world": words(doc.get("world"), 500),
             "style": words(doc.get("style"), 200) or STYLE, "music": words(doc.get("music"), 300),
             "cast": cast, "shots": shots, "needs": needs, "missing": missing, **extra}
+
+    if brief:
+        if brief["audio"] == "captions":
+            plan["captions"] = {"show": True, "size": plan.get("captions", {}).get("size", 1)}
+            plan["music"] = ""
+            for shot in shots:
+                shot["sound"] = ""
+        if error := direction.check(plan, faces or {}, allowed, STOCK):
+            plan["needs"] = list(dict.fromkeys([error, *needs]))[:4]
+    return plan
 
 
 def bare(text: str) -> str:
@@ -210,6 +239,15 @@ def bare(text: str) -> str:
 
 def left_out(plan: dict, ask: str) -> list[str]:
     """Lines the person wrote in quotes that nobody says in the plan. A script is kept word for word, or we say so."""
+    if plan.get("script_mode") == "exact":
+        # A supplied dialogue must keep its order, including repeated lines and speaker changes.
+        lines = [(s["who"].casefold(), s["line"]) for s in plan["shots"] if s["line"]]
+        pairs = re.findall(r'(?m)^\s*([\w .-]{1,40}):[ \t]*["“]([^"”\n]+)["”]', ask)
+        if pairs:
+            expected = [(name.strip().casefold(), words(line, 301)) for name, line in pairs]
+            if lines != expected:
+                return [line for _, line in expected]
+            return []
     said = f" {bare(' '.join(s['line'] for s in plan['shots']))} "
     shown = f" {bare(' '.join(s['text'] for s in plan['shots']))} "
     quotes = re.findall(r"[\u201c\"]([^\u201c\u201d\"]{4,300})[\u201d\"]", ask)
@@ -251,6 +289,12 @@ def scene_text(number_: int, shots: list[dict]) -> str:
     for s in shots:
         if s["tell"]:
             rows.append(escape(sentence(s["tell"])))
+        if s.get("milestones"):
+            rows.append("Diagram · " + " → ".join(f"{escape(m['label'])} {m['value']}" for m in s["milestones"]))
+        if s.get("portrait"):
+            rows.append("Close on the speaker’s approved portrait if available.")
+        if "headline" in s:
+            rows.append(escape(" · ".join(x for x in (s["label"], s["headline"], s["file"].split("/")[-1]) if x)))
         if s["score"]:
             rows.append(f"On screen: *{s['score']['before']}* becomes *{s['score']['after']}*")
         elif s["text"]:
@@ -265,10 +309,22 @@ def plan_card(plan: dict, value: str) -> tuple[str, list[dict]]:
     head = f"{round(plan['seconds'])} seconds, {'tall' if plan['ratio'] == '9:16' else 'wide'}"
     drawn = [c["name"] for c in plan["cast"] if c["person"]]
     faces = f"{escape(' and '.join([', '.join(drawn[:-1]), drawn[-1]] if len(drawn) > 1 else drawn))} as avatar{'s' if len(drawn) > 1 else ''}" if drawn else ""
+    if plan.get("format"):
+        head += " · " + " · ".join(escape(plan[k]) for k in direction.FIELDS if plan.get(k))
+        faces = ("Cast " + escape(", ".join(drawn))) if drawn else ""
     told = scenes(plan)
     blocks = [{"type": "header", "text": {"type": "plain_text", "emoji": True, "text": plan["title"][:150]}},
               mrk(escape(sentence(plan["idea"])) + "\n" + ", ".join(x for x in (head, faces) if x))]
-    lines = [scene_text(i, s) for i, s in enumerate(told, 1)]
+    lines = []
+    for i, group in enumerate(told, 1):
+        # Keep every line visible when a long scene exceeds Slack's block limit.
+        chunk = []
+        for shot in group:
+            if chunk and len(scene_text(i, chunk + [shot])) >= 2900:
+                lines.append(scene_text(i, chunk))
+                chunk = []
+            chunk.append(shot)
+        lines.append(scene_text(i, chunk))
     blocks += [mrk(line) for line in lines]
     real = [str(i) for i, s in enumerate(told, 1) if any(x["kind"] == "screen" for x in s)]
     tags = [f"{c['name']}, {c['role']}" for c in plan["cast"] if c["role"]]
@@ -279,6 +335,11 @@ def plan_card(plan: dict, value: str) -> tuple[str, list[dict]]:
         blocks.append({"type": "context", "elements": [{"type": "mrkdwn", "text": " ".join(foot)[:2900]}]})
     if plan["needs"]:
         blocks.append(mrk("*I still need from you*\n" + "\n".join("\u2022 " + escape(n) for n in plan["needs"])))
+    if plan.get("format") and drawn:
+        blocks.append(mrk("Each named teammate reviews their part here before the requester presses Make it. "
+                          "For a solo DM, use a narrator or move to a shared thread."))
+        blocks.append({"type": "actions", "elements": [feedback.button(REVIEW, "Approve my part", value),
+                                                       feedback.button(DECLINE, "Withdraw my approval", value)]})
     blocks.append(buttons(value))
     return f"Film plan: {plan['title']}, {head}", blocks
 
@@ -293,7 +354,9 @@ def differs(a: dict, b: dict) -> bool:
 
 def changes(before: dict | None, plan: dict) -> list[tuple[int, list[dict], bool]] | None:
     """What a small change changed: (scene number, its changed shots, is there anything new to read). None: show the whole plan."""
-    if not before or old(before) or any(before.get(k) != plan[k] for k in ("title", "ratio", "world", "style", "cast")):
+    if not before or old(before) or plan.get("format") or before.get("format"):
+        return None
+    if any(before.get(k) != plan[k] for k in ("title", "ratio", "world", "style", "cast")):
         return None
     was, now = scenes(before), scenes(plan)
     if [(s[0]["scene"], len(s)) for s in was] != [(s[0]["scene"], len(s)) for s in now]:
@@ -335,6 +398,8 @@ def fix(before: dict, plan: dict, ask: str) -> dict | None:
 
     Clear: nothing is missing, and every new word that is said or shown is the person's own. Small: few shots are drawn
     again. The rest of the film is there already, so nothing else can change and nothing else is paid for."""
+    if plan.get("format") or before.get("format"):
+        return None  # revised dialogue and presentation require a fresh table read
     if old(before) or plan["needs"] or plan["missing"] or blanks(plan) or any(before.get(k) != plan[k] for k in ("ratio", "style", "world", "cast")):
         return None
     shown = lambda s: [t for t in (s["line"], s["text"], *((s["score"] or {}).values())) if t]
@@ -366,6 +431,8 @@ def shared(plan: dict, shot: dict, kinds: tuple = REDO) -> bool:
 
 def fresh(before: dict, plan: dict) -> list[int]:
     """The shots that look or sound different from the film before."""
+    if any(before.get(k) != plan.get(k) for k in (*direction.FIELDS, "captions", "cast")) and plan.get("format"):
+        return [s["n"] for s in plan["shots"]]
     bag, drawn = [what(s) for s in before["shots"]], {filmkit.clip_of(before, s) for s in before["shots"] if s["kind"] in filmkit.DRAWN}
     return [s["n"] for s in plan["shots"] if what(s) not in bag or shared(plan, s) or s["kind"] in filmkit.DRAWN and filmkit.clip_of(plan, s) not in drawn]
 
@@ -479,8 +546,12 @@ def show_plan(bot, job: jobs.Job, result: jobs.Result, plan: dict) -> None:
     folder = folder_of(bot.home, job)
     folder.mkdir(parents=True, exist_ok=True)
     number = result.debug.get("run", 0)
-    if number == 1:  # their own words come first; later messages may ask to change them
-        plan["needs"] += [f"Is it fine that I left out \u201c{q}\u201d?" for q in left_out(plan, jobs.clean_ask(job.text))][:3]
+    if number == 1 or plan.get("script_mode") == "exact":  # their own words come first; later messages may ask to change them
+        mismatch = left_out(plan, jobs.clean_ask(job.text))
+        if mismatch and plan.get("script_mode") == "exact":
+            plan["needs"].append("The draft differs from your supplied lines or speaker order. Ask for a corrected plan or choose a rewrite.")
+        else:
+            plan["needs"] += [f"Is it fine that I left out “{q}”?" for q in mismatch][:3]
     load = lambda n: json.loads((folder / f"plan-{n}.json").read_text()) if n and n != number else None
     last = newest(folder)
     before = load(last)  # a film on its way comes out before this one, with what was asked for again in it
@@ -631,7 +702,10 @@ def told(plan: dict, found: list[dict]) -> str:
 def direct(bot, job: jobs.Job, plan: dict, folder: Path, number: int, watch: live.Watch, fixing: dict | None, only: list[int] | None = None) -> dict:
     """The Editor makes the film, the Judge watches it and may send shots back once. Returns the film and what to say about it."""
     thread, note = jobs.thread_dir(job, bot.home), ""
-    make = lambda p, w, tag="": filmkit.make(p, folder, thread, voices(bot.home), number, w, people.Faces(bot), tag)
+    def make(p, w, tag=""):
+        if problem := pending(bot.home, folder, number, p):
+            raise filmkit.Trouble(problem)
+        return filmkit.make(p, folder, thread, voices(bot.home), number, w, people.Faces(bot), tag)
     film = make(plan, watch)
     watch.step(len(STEPS) - 1)
     ask = fixing["ask"] if fixing else ""
@@ -695,7 +769,7 @@ def draw_face(bot, job: jobs.Job) -> None:
             for drawn in faces.folder.glob(f"{key}-*.png"):
                 drawn.unlink()
         sheet = filmkit.twice(lambda: filmkit.avatar(key, looks, faces))
-        note.write_text(json.dumps({"key": key, "name": name, "looks": looks}))
+        note.write_text(json.dumps({"key": key, "name": name, "looks": looks, "sheet": sheet.name}))
         bot.client.files_upload_v2(channel=job.channel, thread_ts=job.thread, file_uploads=[{"file": str(sheet), "filename": f"{key}.png", "title": f"{name} as a character"}])
         value = feedback.draft_value(job.user, f"film:{order['plan']}")
         say("This is you in our films. Shall I use it?", [{"type": "section", "text": {"type": "plain_text", "text": "This is you in our films. Shall I use it?"}},
@@ -735,7 +809,7 @@ def on_face(bot, body: dict, action_id: str, user: str, channel: str, thread: st
             left.unlink(missing_ok=True)
         close("Left out. The drawing and the photo are deleted.")
         return
-    people.add(bot.home, doc["key"], doc["name"], user, doc["looks"])
+    people.add(bot.home, doc["key"], doc["name"], user, doc["looks"], doc.get("sheet", ""))
     bot.store.event(user, channel, thread, f"film:{number}", "face_agreed", doc["key"])
     close(f":white_check_mark: {name} is in our films now")
     bot.on_mention({"user": user, "channel": channel, "thread_ts": thread, "ts": f"{time.time():.6f}", "team": (body.get("team") or {}).get("id", ""),
@@ -770,8 +844,12 @@ def work(bot, job: jobs.Job) -> None:
         out = jobs.thread_dir(job, bot.home) / "out" / str(number) / "film.json"
         if out.parent.is_dir():  # the next change starts from the film as it is now
             out.write_text(json.dumps(wanted(film["plan"]), indent=1))
+        if problem := pending(bot.home, folder, number, film["plan"]):
+            raise filmkit.Trouble(problem)
         bot.client.files_upload_v2(channel=job.channel, thread_ts=job.thread, file_uploads=[{"file": str(film["film"]), "filename": f"{jobs.safe(plan['title'].replace(' ', '-').lower())}.mp4", "title": plan["title"]}])
         text = "Here's the fixed film." if fixing else "Here's the film."
+        if plan.get("format"):
+            text = "Review draft. Check the claims, speakers and captions before sharing."
         if fixing and fixing["scenes"]:
             text += f" Scene{'s' if len(fixing['scenes']) > 1 else ''} {listed(fixing['scenes'])} changed, the rest is exactly as it was." if len(fixing["scenes"]) < fixing["of"] else ""
         text += f" It took {minutes} minute{'s' if minutes > 1 else ''}." + film["note"]
@@ -794,6 +872,21 @@ def work(bot, job: jobs.Job) -> None:
         bot.forget(job)
 
 
+def pending(home: Path, folder: Path, number: int, plan: dict) -> str:
+    if not plan.get("format"):
+        if any(c.get("person") for c in plan["cast"]):
+            return "This cast needs a new plan so everyone can review their part."
+        return ""
+    team, allowed = people.known(home), voices(home)
+    if error := direction.check(plan, team, allowed, STOCK):
+        return error
+    if plan.get("needs"):
+        return plan["needs"][0]
+    reviews = direction.approvals(plan, folder, number, team, allowed)
+    waiting = [name for name, path in reviews.values() if not path.exists()]
+    return f"Waiting for {listed(waiting)} to press Approve my part on this plan." if waiting else ""
+
+
 def on_press(bot, body: dict) -> None:
     action = (body.get("actions") or [{}])[0]
     owner, key = feedback.owner_and_job(str(action.get("value", "")))
@@ -803,6 +896,24 @@ def on_press(bot, body: dict) -> None:
     thread = message.get("thread_ts") or message.get("ts")
     number = key.removeprefix("film:")
     if not channel or not thread or not number.isdigit():
+        return
+    if action.get("action_id") in (REVIEW, DECLINE):
+        folder = folder_of(bot.home, jobs.Job(channel=channel, thread=thread, user=user, text=""))
+        if not user or not int(number) or newest(folder) != int(number):
+            bot.whisper(channel, thread, user, "Use the latest film plan.")
+            return
+        plan = json.loads((folder / f"plan-{number}.json").read_text())
+        mine = direction.approvals(plan, folder, int(number), people.known(bot.home), voices(bot.home)).get(user)
+        if not mine:
+            bot.whisper(channel, thread, user, "Only a named teammate can review their own part.")
+            return
+        _, path = mine
+        if action["action_id"] == REVIEW:
+            path.touch()
+            bot.whisper(channel, thread, user, "Approved your part for this draft only.")
+        else:
+            path.unlink(missing_ok=True)
+            bot.whisper(channel, thread, user, "Withdrew your approval for this draft.")
         return
     if owner != user:
         bot.whisper(channel, thread, user, "Only the person who asked for this film can press that.")
@@ -814,10 +925,11 @@ def on_press(bot, body: dict) -> None:
     if newest(folder) != int(number):
         bot.whisper(channel, thread, user, "There's a newer plan below. Use the buttons on that one.")
         return
-    if not filmkit.ready():
+    plan = json.loads((folder / f"plan-{number}.json").read_text())
+    local = direction.editorial(plan) and plan.get("audio") == "captions"
+    if not local and not filmkit.ready():
         bot.whisper(channel, thread, user, "I can plan films here, but the film maker isn't connected yet.")
         return
-    plan = json.loads((folder / f"plan-{number}.json").read_text())
     if old(plan):
         bot.whisper(channel, thread, user, OLD)
         return
@@ -827,6 +939,9 @@ def on_press(bot, body: dict) -> None:
     open_ = blanks(plan)
     if open_:
         bot.whisper(channel, thread, user, f"Tell me what goes in {' and '.join(open_[:3])} first. Reply here and I'll update the plan.")
+        return
+    if problem := pending(bot.home, folder, int(number), plan):
+        bot.whisper(channel, thread, user, problem)
         return
     asked = folder / f"film-{number}.asked"
     try:

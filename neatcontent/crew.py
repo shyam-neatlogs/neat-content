@@ -80,12 +80,14 @@ def screens(shots: list[dict], box: Path, thread: Path) -> dict:
 
 def told(plan: dict, shots: list[dict], only: list[int] | None, open_: dict | None = None) -> str:
     rows = [f"World: {plan['world']}", "People: " + "; ".join(f"{c['name']}: {c['looks']}" for c in plan["cast"])]
+    if plan.get("format"):
+        rows.append("Brief: " + " / ".join(plan[k] for k in ("format", "presentation", "audience", "audio", "script_mode")))
     for s in shots:
         if only is not None and s["n"] not in only:
             continue
         s = {**s, "file": (open_ or {}).get(s.get("file"), s.get("file"))}
         rows.append(f"\nShot {s['n']}, {s['kind']}, {s['at']:.1f} to {s['at'] + s['dur']:.1f} s, scene \u201c{s['scene']}\u201d")
-        rows += [f"  {label}: {s[k]}" for label, k in (("what happens", "tell"), ("should show", "see"), ("camera", "camera"), ("place", "place"), ("spoken by " + (s["who"] or "a voice"), "line"), ("big words on it", "text"), ("real screen", "file"), ("close on", "look"), ("score card", "score")) if s.get(k) and not (k == "see" and s["kind"] in ("screen", "card", "end"))]
+        rows += [f"  {label}: {s[k]}" for label, k in (("what happens", "tell"), ("should show", "see"), ("camera", "camera"), ("place", "place"), ("spoken by " + (s["who"] or "a voice"), "line"), ("big words on it", "text"), ("label", "label"), ("headline", "headline"), ("portrait", "portrait"), ("diagram from screen", "milestones"), ("real screen", "file"), ("close on", "look"), ("score card", "score")) if s.get(k) and not (k == "see" and s["kind"] in ("screen", "card", "end"))]
     return "\n".join(rows)
 
 
@@ -114,11 +116,14 @@ def judge(bot, job: jobs.Job, plan: dict, film: dict, folder: Path, watch: Watch
             return []
         notes = list(film["wrong"])
         try:
-            notes += misheard([s for s in film["shots"] if only is None or s["n"] in only], filmkit.listen(film["sound"]))
+            if plan.get("audio") != "captions":
+                notes += misheard([s for s in film["shots"] if only is None or s["n"] in only], filmkit.listen(film["sound"]))
         except Exception as error:
             log.warning("nobody listened: %s", str(error)[:200])
         faces = []
         for c in plan["cast"]:
+            if plan.get("presentation") in ("screens", "badges"):
+                continue
             for sheet in sorted((Path(bot.home) / "people").glob(f"{c['person']}-*.png"), key=lambda p: p.stat().st_mtime)[-1:] if c["person"] else []:
                 from PIL import Image
                 with Image.open(sheet) as img:

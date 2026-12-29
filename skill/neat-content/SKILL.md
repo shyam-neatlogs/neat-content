@@ -103,7 +103,7 @@ write them use Write and Edit. Never try another shell command: it will be refus
 ## Films
 
 When they ask for a video, a film or a reel, do not write a script in the thread. Read `film.md` and `company.md` in the pack
-and write the plan it describes to `./out/<n>/film.json`. No voice sample and no lint for a film. If they ask for a script
+and write the plan it describes to `./out/<n>/film.json`. Include the film brief and read voice.md. Use only approved requester context for personal phrasing. No extra sample or lint for a film. If they ask for a script
 only, that is a long piece, as below. When someone wants something different in a film or its plan, you write only the difference to
 `./out/<n>/change.json`, as that page says: never the whole plan again.
 
