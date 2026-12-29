@@ -210,8 +210,8 @@ def canonical(url):
     if not match:
         return None
     if match.re is outcomes.X:
-        return "x", "https://x.com/i/status/" + match[1]
-    return "linkedin", "https://www.linkedin.com/feed/update/urn:li:activity:" + match[1]
+        return "x", "https://x.com/i/status/" + match["id"]
+    return "linkedin", f"https://www.linkedin.com/feed/update/urn:li:{match['a'] or match['b']}:{match['id']}"
 
 
 def preview(bot, user, link, title, audience, detected=False):
@@ -260,7 +260,7 @@ def message(bot, user, channel, ts, text):
     ):
         return False
     if not channel.startswith("D") and channel != "CLI":
-        bot.whisper(channel, ts, user, "Use a private DM for topic suggestions.")
+        bot.whisper(channel, "", user, "Use a private DM for topic suggestions.")
         return True
 
     def say(content, blocks=None):
@@ -423,6 +423,8 @@ def tick(bot, awake=None):
 
     if not enabled() or not engine.enabled():
         return
+    from . import briefs
+
     stamp = now()
 
     def prune(db):
@@ -433,7 +435,7 @@ def tick(bot, awake=None):
         db.execute("delete from watches where active=0 and requested<=?", (stamp - DAY,))
         db.execute("delete from seen_public where stamp<=?", (stamp - 7 * DAY,))
         db.execute("delete from routes where stamp<=?", (stamp - 7 * DAY,))
-        db.execute("delete from author_forms where created<=?", (stamp - DAY,))
+        briefs.prune(db, stamp)
         db.execute("delete from suggestions where sent<=?", (stamp - 7 * DAY,))
 
     bot.store.run(prune)

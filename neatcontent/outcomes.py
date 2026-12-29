@@ -51,10 +51,10 @@ TOOLS = [
     ),
 ]
 
-X = re.compile(r"https://(?:www\.)?(?:twitter|x)\.com/\w+/status/(\d{1,25})/?(?:\?.*)?")
+X = re.compile(r"(?:https?://)?(?:www\.|mobile\.)?(?:twitter|x)\.com/\w+/status/(?P<id>\d{1,25})/?(?:\?.*)?")
 LI = re.compile(
-    r"https://(?:www\.)?linkedin\.com/(?:feed/update/urn:li:activity:|posts/[\w-]+-activity-)"
-    r"(\d{1,25})(?:-[\w-]+)?/?(?:\?.*)?"
+    r"(?:https?://)?(?:\w{2,3}\.)?linkedin\.com/(?:feed/update/urn:li:(?P<a>activity|share|ugcPost):|posts/[\w%-]+-(?P<b>activity|share|ugcPost)-)"
+    r"(?P<id>\d{1,25})(?:-[\w-]+)?/?(?:\?.*)?"
 )
 
 
@@ -75,12 +75,12 @@ def call(store, user, name, args):
             raise ValueError("Expected one post URL.")
         match = X.fullmatch(url) or LI.fullmatch(url)
         if not match:
-            raise ValueError("Use an X status or LinkedIn activity link.")
+            raise ValueError("Use the link of one X or LinkedIn post.")
         platform = "x" if match.re is X else "linkedin"
         store.run(
             lambda db: db.execute(
                 "insert or replace into post_outcomes values(?,?,?,?,?,?,?)",
-                (user, platform, match[1], kind, window, args["impressions"], args["useful_replies"]),
+                (user, platform, match["id"], kind, window, args["impressions"], args["useful_replies"]),
             )
         )
         return {"recorded": True, "platform": platform, "window": window}

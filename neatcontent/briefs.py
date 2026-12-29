@@ -1,6 +1,7 @@
 """Private, expiring author forms. Slack action values contain references, never private briefs."""
 
 import json
+import logging
 import os
 import re
 import secrets
@@ -8,6 +9,7 @@ import time
 
 from . import feedback, jobs, suggestions
 
+log = logging.getLogger(__name__)
 PREFIX = "neatcontent_learn_brief_"
 OPEN = PREFIX + "open"
 LINK = PREFIX + "link"
@@ -35,6 +37,19 @@ WRITE = re.compile(
     r"^(?:please |can you |could you )*(?:write|draft|create|make|generate|compose|give me)\b.{0,65}?\b(?:post|tweet|blog|article|spec)\b",
     re.IGNORECASE,
 )
+DRAFT = re.compile(r"\b(?:write|draft|compose)\b.{0,65}?\b(?:post|tweet|blog|article|spec)\b", re.IGNORECASE | re.DOTALL)
+# A post is in the sentence, but a new post is not what they ask for: the writer takes these as they are.
+NOT_NEW = re.compile(
+    r"\b(?:repl(?:y|ies)|quote|comment|feedback|ideas?|shorter|longer|teaser|trailer|clip|animation)\b"
+    r"|\b(?:and|then|plus)\b.{0,40}\b(?:film|video|reel|movie|storyboard)s?\b",
+    re.IGNORECASE,
+)
+FILM = re.compile(
+    r"\b(?:make|create|render|generate|turn|do|get|give|want|need|cut)\b.{0,60}?\b(?:film|video|reel|movie|storyboard)s?\b",
+    re.IGNORECASE,
+)
+DAYS = {OPEN: 1, LINK: 7}  # a post often goes out some days after its draft
+GONE = "This form has expired or was already used. Send *New post* to start again."
 ANALYZE = re.compile(r"^analy[sz]e (?:my )?(post|reply|dm)\s*:\s*(.*)", re.IGNORECASE | re.DOTALL)
 
 
@@ -57,7 +72,7 @@ def field(key, label, choices=None, initial="", optional=False):
     else:
         element = {
             "type": "plain_text_input",
-            "multiline": key != "link",
+            "multiline": key not in ("link", "summary"),
             "max_length": 300 if key == "summary" else 2900,
         }
         if initial:
@@ -71,12 +86,17 @@ def field(key, label, choices=None, initial="", optional=False):
     }
 
 
+def prune(db, stamp):
+    for step, days in DAYS.items():
+        db.execute("delete from author_forms where step=? and created<=?", (step, stamp - days * 86400))
+
+
 def button(bot, user, step, source="", scope="none", platform="", channel="", thread=""):
     token = secrets.token_hex(16)
     stamp = int(time.time())
 
     def save(db):
-        db.execute("delete from author_forms where created<?", (stamp - 86400,))
+        prune(db, stamp)
         db.execute(
             "insert into author_forms values(?,?,?,?,?,?,?,?,?)",
             (token, user, stamp, step, source, channel, thread, scope, platform),
@@ -119,9 +139,8 @@ def followup(bot, job):
         rows = bot.store.rows("select * from brief_threads where user=? and channel=? and thread=?", *key)
         if not rows:
             return
-        if engine.NEW.match(jobs.clean_ask(job.text)) or re.search(
-            r"(?i)\b(?:create|make|render|generate) (?:a |the )?(?:film|video|storyboard)\b", job.text
-        ):
+        ask = jobs.clean_ask(job.text)
+        if engine.NEW.match(ask) or FILM.search(ask) or (rows[0]["kind"] == "analysis" and DRAFT.search(ask)):
             bot.store.run(
                 lambda db: db.execute("delete from brief_threads where user=? and channel=? and thread=?", key)
             )
@@ -228,7 +247,7 @@ def intercept(bot, event, quiet):
         return True
     if analysis or snapshot or lower in ("my writing report", "quick drafts", "guided drafts"):
         if not private:
-            bot.whisper(channel, event["ts"], user, "Use this in a private DM.")
+            bot.whisper(channel, event.get("thread_ts", ""), user, "Use this in a private DM.")
         elif snapshot:
             outcome(bot, user, text)
         elif analysis:
@@ -265,13 +284,15 @@ def intercept(bot, event, quiet):
     explicit = lower in ("new post", "new draft", "new spec")
     if not explicit and (
         not writing
+        or not private  # a request in a channel gets its draft right there
+        or NOT_NEW.search(text)
         or len(text) > 2900
         or bot.store.rows("select 1 from intake_settings where user=? and quick=1", user)
     ):
         return False
     button(bot, user, OPEN, "" if explicit and lower != "new spec" else text)
     if not private:
-        bot.whisper(channel, event["ts"], user, "Check your DM for the private writing brief.")
+        bot.whisper(channel, event.get("thread_ts", ""), user, "Check your DM for the private writing brief.")
     return True
 
 
@@ -282,10 +303,11 @@ def open_view(bot, user, channel, thread, action, token, trigger):
         lambda db: db.execute(
             """update author_forms set channel=?,thread=?
         where token=? and user=? and step=? and created>? returning *""",
-            (channel, thread, token, user, action, time.time() - 86400),
+            (channel, thread, token, user, action, time.time() - DAYS[action] * 86400),
         ).fetchone()
     )
     if not row:
+        bot.client.chat_postMessage(channel=user, text=GONE)
         return
     if action == OPEN:
         source = row["source"]
@@ -311,17 +333,37 @@ def open_view(bot, user, channel, thread, action, token, trigger):
             field("link", "Your published " + PLATFORM[row["platform"]] + " URL"),
             field("summary", "Public summary only. No private notes."),
         ]
-    bot.client.views_open(
-        trigger_id=trigger,
-        view={
-            "type": "modal",
-            "callback_id": VIEW,
-            "private_metadata": token,
-            "title": plain("Neat Content"),
-            "submit": plain("Draft" if action == OPEN else "Preview"),
-            "blocks": blocks,
-        },
-    )
+    view = {
+        "type": "modal",
+        "callback_id": VIEW,
+        "private_metadata": token,
+        "title": plain("Neat Content"),
+        "submit": plain("Draft" if action == OPEN else "Preview"),
+        "blocks": blocks,
+    }
+    try:
+        bot.client.views_open(trigger_id=trigger, view=view)
+    except Exception as error:  # Slack gives us three seconds
+        log.warning("could not open the form: %s", type(error).__name__)
+        bot.client.chat_postMessage(channel=user, text="Slack did not open the form. Press the button again.")
+
+
+def filled(view, key, default=""):
+    item = view["state"]["values"].get(key, {}).get("entry", {})
+    return (item.get("value") or (item.get("selected_option") or {}).get("value") or default).strip()
+
+
+def problems(bot, user, view):
+    """What is wrong with a form, by field. Slack shows it in the open form, so nothing they typed is lost."""
+    rows = bot.store.rows("select * from author_forms where token=? and user=?", view.get("private_metadata", ""), user)
+    if not rows or rows[0]["step"] != LINK:
+        return {}
+    wrong, item = {}, suggestions.canonical(filled(view, "link"))
+    if not item or item[0] != rows[0]["platform"]:
+        wrong["link"] = f"Paste the public link of your {PLATFORM[rows[0]['platform']]} post."
+    if not suggestions.safe(filled(view, "summary")):
+        wrong["summary"] = "Use 6 to 300 characters, without links, @ or < >."
+    return wrong
 
 
 def submit(bot, user, view):
@@ -332,15 +374,15 @@ def submit(bot, user, view):
         return
     token = view.get("private_metadata", "")
     rows = bot.store.rows(
-        "select * from author_forms where token=? and user=? and created>?", token, user, time.time() - 86400
+        "select * from author_forms where token=? and user=?", token, user
     )
-    if not rows or not rows[0]["channel"].startswith("D"):
+    if not rows or not rows[0]["channel"].startswith("D") or rows[0]["created"] <= time.time() - DAYS[rows[0]["step"]] * 86400:
+        bot.client.chat_postMessage(channel=user, text=GONE)
         return
     row = rows[0]
 
     def value(key, default=""):
-        item = view["state"]["values"].get(key, {}).get("entry", {})
-        return (item.get("value") or (item.get("selected_option") or {}).get("value") or default).strip()
+        return filled(view, key, default)
 
     def consume():
         return bot.store.run(
@@ -422,7 +464,7 @@ def after(bot, job, result):
             job.channel,
             job.thread,
             LINK,
-            time.time() - 86400,
+            time.time() - DAYS[LINK] * 86400,
         ):
             return
         button(

@@ -190,7 +190,7 @@ def on_message(bot, user, channel, ts, text):
     if not match and not context and not page:
         return False
     if not channel.startswith("D") and channel != "CLI":
-        bot.whisper(channel, ts, user, "Please DM me for private voice setup.")
+        bot.whisper(channel, "", user, "Please DM me for private voice setup.")
     elif context:
         dimension, value = context[1].lower(), context[2].strip()
         try:

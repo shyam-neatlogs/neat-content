@@ -150,7 +150,7 @@ def main(argv) -> int:
                 ask = os.getenv("NEATCONTENT_ASK", "")
                 if routine_claim(post, ask):
                     found.append({"severity": "warn", "id": "unverified-routine", "post": n,
-                                  "message": "Verify the author actually does this. For a suggested check use "
+                                  "message": "Check that the author said they do this, here or earlier in the thread. If not, use "
                                              "a conditional or invitation instead."})
                 if copied_passage(post, ask):
                     found.append({"severity": "warn", "id": "copied-passage", "post": n,

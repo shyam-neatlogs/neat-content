@@ -186,7 +186,7 @@ class Bot:
     def whisper(self, channel: str, thread: str, user: str, text: str) -> None:
         """A note only that person sees."""
         try:
-            self.client.chat_postEphemeral(channel=channel, thread_ts=thread, user=user, text=text)
+            self.client.chat_postEphemeral(channel=channel, user=user, text=text, **({"thread_ts": thread} if thread else {}))
         except Exception as error:
             log.warning("could not send a private note: %s", type(error).__name__)
 
@@ -342,6 +342,8 @@ class Bot:
                 return result  # not for us: say nothing
             if job.kind in ("analysis", "internal"):
                 ui.finish(progress.read(path), result.reply, result.ok, time.monotonic() - started, "", False)
+                if job.kind == "internal":  # a long spec is a file, and it may ask something first
+                    self.deliver(job, result, choices.load(result.out_dir) if result.out_dir else {})
                 return result
             plan = None if job.kind in ("brief", "suggestion") else film.plan_in(self, job, result)
             if plan:
@@ -426,7 +428,7 @@ class Bot:
         for rule in rules or []:  # a lasting preference they stated: saved only if they confirm
             try:
                 rule_id = self.store.add_rule(job.user, rule, job.channel, job.thread)  # waits as a question
-                self.client.chat_postMessage(**({"channel": job.user} if engine.enabled() else
+                self.client.chat_postMessage(**({"channel": job.user} if engine.enabled() and not job.channel.startswith("D") else
                                                 {"channel": job.channel, "thread_ts": job.thread}),
                                              text=f"Remember this for next time? {rule}",
                                              blocks=feedback.remember_blocks(rule_id, rule))
@@ -718,8 +720,12 @@ def main() -> None:
 
     @app.view(briefs.VIEW)
     def author_form(ack, body, view):
+        user = (body.get("user") or {}).get("id", "")
+        if wrong := briefs.problems(bot, user, view):
+            ack(response_action="errors", errors=wrong)  # the form stays open with what they typed
+            return
         ack()
-        briefs.submit(bot, (body.get("user") or {}).get("id", ""), view)
+        briefs.submit(bot, user, view)
 
     @app.view(feedback.VIEW)
     def typed(ack, body, view):

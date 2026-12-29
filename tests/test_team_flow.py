@@ -124,14 +124,77 @@ class Team(unittest.TestCase):
         self.assertEqual(self.bot.queue.get().text, "write a post")
         self.assertNotIn("neatcontent_learn_brief_open", str(self.slack.calls))
 
-    def test_channel_brief_stays_in_dm(self):
-        self.send("write a post about calendars", channel="C1")
+    def test_a_post_asked_for_in_a_channel_is_drafted_right_there(self):
+        self.send("write an X post about calendars", channel="C1")
+        job = self.bot.queue.queue[0]
+        self.assertEqual((job.channel, job.kind), ("C1", ""))
+        self.assertFalse([kw for name, kw in self.slack.calls if "Set up my draft" in str(kw)])
+
+    def test_the_form_is_only_for_a_new_post(self):
+        for ask in ("write a launch post and a film about replay", "make a teaser from our launch blog post", "write a reply to this post: evals are hard",
+                    "draft a quote tweet about evals", "give me feedback on this post: hello", "give me three ideas for a blog", "make the post shorter",
+                    "make a film about our launch post", "make a film"):
+            self.send(ask)
+            self.assertEqual(self.bot.queue.get_nowait().kind, "", ask)
+
+    def test_a_film_can_come_out_of_any_writing_thread(self):
+        from neatcontent import briefs, jobs
+        for n, kind in enumerate(("brief", "internal", "analysis")):
+            for i, ask in enumerate(("make a short film about it", "turn this into a film", "make this a video", "now make me a video of it", "can we get a reel of this?", "make a reel")):
+                thread = f"9.{n}{i}"
+                briefs.followup(self.bot, jobs.Job(channel="D1", thread=thread, user="U1", text="x", ts=thread, kind=kind))
+                again = jobs.Job(channel="D1", thread=thread, user="U1", text=ask, ts="10.1")
+                briefs.followup(self.bot, again)
+                self.assertEqual(again.kind, "", ask)
+
+    def test_a_critique_can_become_a_draft_and_a_brief_stays_one(self):
+        from neatcontent import briefs, jobs
+        for kind, ask, then in (("analysis", "great, now write the LinkedIn post with that fix", ""), ("analysis", "why is that a risk?", "analysis"), ("brief", "shorter", "brief")):
+            briefs.followup(self.bot, jobs.Job(channel="D1", thread="9.9", user="U1", text="x", ts="9.9", kind=kind))
+            again = jobs.Job(channel="D1", thread="9.9", user="U1", text=ask, ts="10.1")
+            briefs.followup(self.bot, again)
+            self.assertEqual(again.kind, then, ask)
+
+    def test_an_old_or_used_form_says_so(self):
+        from neatcontent import briefs
+        form = self.form()
+        answers = dict(purpose="technical", platform="x", source="Replay caught a retry.")
+        self.submit(form, **answers)
+        self.assertEqual(self.bot.queue.qsize(), 1)
+        for again in (lambda: self.submit(form, **answers), lambda: self.press("neatcontent_learn_brief_open")):
+            before = str(self.slack.calls).count(briefs.GONE)
+            again()
+            self.assertEqual(str(self.slack.calls).count(briefs.GONE), before + 1)
+        self.assertEqual(self.bot.queue.qsize(), 1)
+
+    def test_a_wrong_link_is_said_in_the_form(self):
+        from neatcontent import briefs, suggestions
+        briefs.button(self.bot, "U1", briefs.LINK, scope="team", platform="linkedin", channel="D1", thread="1.1")
+        token = self.bot.store.rows("select token from author_forms where step=?", briefs.LINK)[0]["token"]
+        view = lambda link, summary: {"private_metadata": token, "state": {"values": {"link": {"entry": {"value": link}}, "summary": {"entry": {"value": summary}}}}}
+        self.assertEqual(set(briefs.problems(self.bot, "U1", view("https://x.com/a/status/1", "hi @all"))), {"link", "summary"})
+        for link, kind in (("https://www.linkedin.com/posts/owner_evals-ugcPost-123-ab?utm=1", "ugcPost"), ("in.linkedin.com/posts/owner-share-123-ab", "share"),
+                           ("https://www.linkedin.com/feed/update/urn:li:activity:123/", "activity")):
+            self.assertEqual(briefs.problems(self.bot, "U1", view(link, "Calendar correction")), {})
+            self.assertEqual(suggestions.canonical(link)[1], f"https://www.linkedin.com/feed/update/urn:li:{kind}:123")
+        self.assertIsNone(suggestions.canonical("https://evil.com/linkedin.com/posts/a-share-1"))
+
+    def test_an_internal_spec_brings_its_file(self):
+        form = self.form("new spec")
+        self.submit(form, purpose="internal", platform="x", source="Calendar tool")
+        with patch.object(self.bot, "deliver") as deliver:
+            self.bot.work_one()
+        self.assertEqual(deliver.call_count, 1)
+
+    def test_new_post_in_a_channel_opens_in_the_dm(self):
+        self.send("new post", channel="C1")
         self.assertTrue(self.bot.queue.empty())
         self.assertTrue(any(kw.get("channel") == "U1" for name, kw in self.slack.calls if name == "post"))
-        self.assertNotIn("calendars", str(self.slack.calls))
+        hint = [kw for name, kw in self.slack.calls if name == "ephemeral"][-1]
+        self.assertNotIn("thread_ts", hint)  # a note in a thread nobody has opened is not shown
 
     def test_guided_request_reaches_the_writer_as_the_requester(self):
-        self.send("Write an X post about replay", channel="C1")
+        self.send("Write an X post about replay")
         self.assertTrue(self.bot.queue.empty())
         self.press("neatcontent_learn_brief_open")
         form = [kw["view"] for name, kw in self.slack.calls if name == "modal"][-1]
