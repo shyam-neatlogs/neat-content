@@ -224,9 +224,6 @@ def read(path: Path, allowed: dict, folder: Path | None = None, faces: dict | No
     if brief:
         if brief["audio"] == "captions":
             plan["captions"] = {"show": True, "size": plan.get("captions", {}).get("size", 1)}
-            plan["music"] = ""
-            for shot in shots:
-                shot["sound"] = ""
         if error := direction.check(plan, faces or {}, allowed, STOCK):
             plan["needs"] = list(dict.fromkeys([error, *needs]))[:4]
     return plan
@@ -945,7 +942,7 @@ def on_press(bot, body: dict) -> None:
         bot.whisper(channel, thread, user, "There's a newer plan below. Use the buttons on that one.")
         return
     plan = json.loads((folder / f"plan-{number}.json").read_text())
-    local = direction.editorial(plan) and plan.get("audio") == "captions"
+    local = direction.editorial(plan) and plan.get("audio") == "captions" and not plan.get("music") and not any(s.get("sound") for s in plan["shots"])
     if not local and not filmkit.ready():
         bot.whisper(channel, thread, user, "I can plan films here, but the film maker isn't connected yet.")
         return

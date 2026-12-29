@@ -119,13 +119,15 @@ Only this kind has a brief at the top of the file:
 - `format`: `product`, `lesson`, `event` or `team` (two colleagues who see one result differently).
 - `presentation`: `screens`, or `badges` (the speaker's avatar or first letter beside the screen). `format` `team` is usually `badges`.
 - `audience`: who watches it and where, in a few words. `script_mode`: `exact` when they gave you the lines, `rewrite` when you write them.
-- `audio`: `voice`, or `captions` for a silent film: same cast and lines, the editor times the words, no voices, music or sounds.
+- `audio`: `voice`, or `captions` when nobody should speak: same cast and lines, the editor times the words. Music stays.
 
 How it is told:
 1. Start on the consequence. In the first two lines we see what went wrong. No logo, no greeting.
-2. Only `screen`, `card` and `end` shots, all with a straight `cut`. No `talk`, no `action`, no `cursor`. `music` stays empty unless they ask for it.
+2. Only `screen`, `card` and `end` shots, all with a straight `cut`. No `talk`, no `action`, no `cursor`. `music` is one line:
+   calm, modern, a steady pulse, no drop. Leave it empty only when they ask for no music or no sound at all.
 3. Every screen has a short `label` ("10 hidden cases") and a `headline` with one point ("0 to 6 passed", under 24 characters is best). The proof
-   sits beside them, so give one tight `look` with a little air around it, or two when the camera should move. Keep the same `look` when the
+   sits beside them. The camera opens on the page around your `look` and moves in to it, so give one tight `look` a shot, or two when it should move
+   again. Two shots in a row on the same page are one camera move, so put them next to each other. Keep the same `look` when the
    speaker changes and the proof does not. Leave `text` out: the headline does its job.
 4. Two or three real values from one still screen can be drawn as a line: `"milestones": [{"label": "Request", "value": 46}, {"label": "Member", "value": 60}]`,
    whole numbers in the same unit, labels up to 10 characters. It takes the place of the screen in that shot, so show the screen itself in another one.
@@ -139,7 +141,7 @@ How it is told:
      "title": "What did we hold back?",
      "idea": "A test project improves on ten unseen cases. Four failures remain.",
      "format": "lesson", "presentation": "screens", "audience": "Engineers on LinkedIn", "script_mode": "rewrite", "audio": "captions",
-     "ratio": "16:9", "music": "", "cast": [{"name": "Narrator", "voice": "woman"}],
+     "ratio": "16:9", "music": "Calm modern electronic pulse, warm soft bass, light plucks, 100 bpm", "cast": [{"name": "Narrator", "voice": "woman"}],
      "shots": [
       {"scene": "Practice", "kind": "screen", "seconds": 4, "file": "screens/experiment-proven.jpg", "look": ["idea four"], "label": "Practice",
        "headline": "6 of 7 passed", "who": "Narrator", "line": "How did it do on unseen cases?", "tell": "Idea four passes six practice cases"},

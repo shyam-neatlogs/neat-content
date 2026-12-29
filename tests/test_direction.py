@@ -1,5 +1,6 @@
 """Film decisions at the Slack, media and editor boundaries. No provider calls."""
 import json
+import re
 import subprocess
 import tempfile
 import unittest
@@ -188,7 +189,7 @@ class Direction(unittest.TestCase):
             rendered, cues = edit.compose(p, filmkit.timeline(p, parts))
             page = rendered[0]["data"][0]["page"]
             self.assertNotIn("click", dict(cues))
-            self.assertLess(page.get("height", 1000), 320)
+            self.assertTrue(500 < page.get("height", 0) < 900)  # the page around the proof fills the window, never a thin strip
             self.assertEqual("".join(rendered[0]["body"]).count("clip cap "), 1)
 
     def test_locked_script_must_retain_speakers_and_order(self):
@@ -258,6 +259,25 @@ class Direction(unittest.TestCase):
         self.doc["cast"][0]["name"] = "Alex"
         self.doc["shots"][0]["who"] = "Alex"
         self.assertTrue(self.plan()["needs"])
+
+    def test_the_camera_moves_in_and_goes_on_from_the_shot_before_with_music_and_no_voice(self):
+        for ratio, w, h in (("9:16", 1080, 1920), ("16:9", 1920, 1080)):
+            for look in ([.21, .345, .21, .085], [.637, .567, .108, .148], [0, 0, 1, 1], [.98, .97, .02, .03]):
+                page = edit.panel({"size": (2880, 1800), "look": [look], "headline": "x", "dur": 3, "came": [.1, .1, .1, .1]}, w, h, 0)
+                size = [int(v) for v in re.findall(r"(?:width|height):(\d+)px", page["window"])]
+                for v in (page["rest"], *page["looks"]):  # never an empty edge beside the page
+                    self.assertTrue(v["x"] <= 0.01 and v["y"] <= 0.01 and v["x"] + 2880 * v["z"] >= size[0] - 1 and v["y"] + 1800 * v["z"] >= size[1] - 1, (ratio, look, v))
+                end, (x, y, bw, bh) = page["looks"][-1], page["looks"][-1]["box"]  # and the whole proof is inside the window
+                self.assertTrue(end["x"] + x * end["z"] >= -1 and end["x"] + (x + bw) * end["z"] <= size[0] + 1, (ratio, look))
+                self.assertTrue(end["y"] + y * end["z"] >= -1 and end["y"] + (y + bh) * end["z"] <= size[1] + 1, (ratio, look))
+        self.doc.update(audio="captions", music="Calm pulse")
+        plan = self.plan()
+        self.assertEqual(plan["music"], "Calm pulse")
+        source = film.screen(plan["shots"][0]["file"], None)
+        parts = {1: dict(still=source, size=edit.size(source), words=filmkit.timed_words("No, bhai.", 3))}
+        self.assertIn(("tick", 0.98), edit.compose(plan, filmkit.timeline(plan, parts))[1])
+        plan["music"] = ""  # they asked for silence
+        self.assertEqual(edit.compose(plan, filmkit.timeline(plan, parts))[1], [])
 
     def test_captions_on_a_card_cannot_repeat_its_title(self):
         self.doc["shots"][0].update(kind="card", text="No, bhai.")
@@ -376,7 +396,7 @@ class Story(unittest.TestCase):
         parts = {1: dict(still=source, words=[("Bhai.", 0, .4)]), 2: dict(still=source), 3: dict(still=source, size=edit.size(source)), 4: {}}
         with patch.object(edit, "name_of", side_effect=lambda *a: a) as named:
             made, cues = edit.compose(plan, filmkit.timeline(plan, parts))
-        self.assertTrue(all(p["key"][0] != "editorial-v1" for p in made))
+        self.assertTrue(all(p["key"][0] != "editorial-v2" for p in made))
         html = "".join(b for p in made for b in p["body"])
         self.assertIn('clip cap soft"', html)
         self.assertNotIn("calm", html)

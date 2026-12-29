@@ -633,7 +633,7 @@ def make(plan: dict, folder: Path, thread: Path, voices: dict, number: int, watc
     jobs_ |= {("kit", k): (lambda k=k: sound(*edit.KIT[k], (faces.folder if faces else folder) / "kit")) for k in sorted({c for c, _ in cues})}
     if plan["music"]:
         what = track_key
-        prompt = plan["music"] if direction.editorial(plan) else f"{plan['music']}. Instrumental film score, {round(total)} seconds, starts at once, with one huge drop in the middle."
+        prompt = f"{plan['music']}. Instrumental, {round(total)} seconds, starts at once, an even level all the way, no big drop." if direction.editorial(plan) else f"{plan['music']}. Instrumental film score, {round(total)} seconds, starts at once, with one huge drop in the middle."
         jobs_["music"] = lambda: kept.put("music", what, sound(prompt,
                                                                total * 1.5, folder, True, kept.take("music", what)))
         track = kept.get("music", what)

@@ -136,7 +136,7 @@ video.full,img.full{object-fit:cover}
 .copy{position:absolute;left:6%;top:47%;transform:translateY(-50%);font-weight:650;letter-spacing:-.045em;line-height:1.05}
 .copy small{display:block;letter-spacing:.02em;font-size:36px;font-weight:550;color:#72d9b0;margin-bottom:24px}
 .window{position:absolute;overflow:hidden;border-radius:22px;background:#191e24}
-.window .page{box-shadow:none}.window .spot{box-shadow:0 0 0 3px #66d8ac,0 0 0 4000px rgba(8,12,26,.28)}
+.window .page{box-shadow:none}.window .spot{box-shadow:0 0 0 2px #66d8ac,0 0 0 4000px rgba(8,12,26,.72)}
 .markers{position:absolute;display:flex;justify-content:space-around;align-items:center;height:280px}
 .markers:before{position:absolute;content:"";height:4px;background:#4d535a;left:0;right:0;top:50%}
 .markers div{flex:1;position:relative;display:flex;flex-direction:column;align-items:center;gap:22px}
@@ -242,28 +242,31 @@ def space_in(ink: list[bool], tall: int) -> float:
 
 
 def panel(shot: dict, w: int, h: int, at: float) -> dict:
-    """Reserve a fixed rectangle for evidence. Never put a badge or caption on the UI."""
+    """The window with the evidence: the real page, first wider and then close on the proof. No badge or caption ever sits on it."""
     tall = h > w
     annotated = bool(shot.get("headline") or shot.get("label"))
-    left, top = (.06, .38 if annotated else .19) if tall else (.52 if annotated else .06, .21)
-    width, height = round(w * (.88 if tall or not annotated else .42)), round(h * (.735 - top))
+    left, top, width = (.03, .28 if annotated else .19, .94) if tall else (.5, .19, .46) if annotated else (.06, .19, .88)
+    width, height = round(w * width), round(h * (.745 - top))
     pw, ph = shot["size"]
+    near = lambda look: .92 * min(width / (pw * look[2]), height / (ph * look[3]))
     looks = shot.get("look") or [[0, 0, 1, 1]]
-    if len(looks) == 1:
-        _, _, bw, bh = looks[0]
-        scale = min(width / (pw * bw), height / (ph * bh))
-        new_w, new_h = max(1, round(pw * bw * scale)), max(1, round(ph * bh * scale))
-        left += (width - new_w) / (2 * w)
-        top += (height - new_h) / (2 * h)
-        width, height = new_w, new_h
-    views = []
-    for x, y, bw, bh in looks:
-        z = min(width / (pw * bw), height / (ph * bh)) * (.92 if len(looks) > 1 else 1)
-        views.append(dict(z=z, x=width / 2 - pw * (x + bw / 2) * z, y=height / 2 - ph * (y + bh / 2) * z,
-                          box=[x * pw, y * ph, bw * pw, bh * ph]))
-    first = views[0]
-    steps = [dict(v, t=snap(at + i * shot["dur"] / len(views)), move=.38) for i, v in enumerate(views)]
-    return dict(w=pw, h=ph, rest=first, flat=True, spot=first["box"], looks=steps if len(views) > 1 else [], height=height,
+    least = min(near(look) / (.92 if look[2] > .9 or look[3] > .9 else 1) for look in looks)
+    small_w, small_h = min(width, int(pw * least)), min(height, int(ph * least))  # a page shown whole gets a window of its own shape
+    left, top = left + (width - small_w) / (2 * w), top + (height - small_h) / (2 * h)
+    full, width, height = (width, height), small_w, small_h
+
+    def view(look: list, wider: float = 1) -> dict:
+        x, y, bw, bh = look
+        z = max(.92 * min(full[0] / (pw * bw), full[1] / (ph * bh)) * wider, width / pw, height / ph)  # the page always covers the window
+        return dict(z=z, x=min(max(width / 2 - pw * (x + bw / 2) * z, width - pw * z), 0), y=min(max(height / 2 - ph * (y + bh / 2) * z, height - ph * z), 0),
+                    box=[x * pw, y * ph, bw * pw, bh * ph])
+
+    came = shot.get("came")  # what the shot before looked at on this same page: the camera goes on from there
+    views = [view(look) for look in looks]
+    rest = views[0] if shot.get("hold") else view(came) if came else view(looks[0], .5)
+    steps = [dict(v, t=snap(at + (i * shot["dur"] / len(views) if i else 0 if shot.get("hold") else .12 if came else .5)), move=.05 if shot.get("hold") and not i else .6)
+             for i, v in enumerate(views)]
+    return dict(w=pw, h=ph, rest=rest, flat=True, spot=rest["box"] if came or shot.get("hold") else None, looks=steps, height=height,
                 cursor=None, window=f"left:{left*100}%;top:{top*100}%;width:{width}px;height:{height}px")
 
 
@@ -292,7 +295,7 @@ def layout(plan: dict, shot: dict, page: dict, inner: str, w: int, files: dict, 
         position = "left:6%;top:47%;width:88%" if tall else "left:51%;top:34%;width:43%"
         inset = f'<div class="markers" style="{position}">{cells}</div>'
     return (f'<div class="brief"><div class="byline">{badge}{name}<small>neatlogs</small></div>'
-            f'<div class="copy" style="font-size:{size}px;top:{27 if tall else 47}%;width:{87 if tall else 42}%">'
+            f'<div class="copy" style="font-size:{size}px;top:{20 if tall else 47}%;width:{87 if tall else 42}%">'
             f'<small>{label}</small>{copy}</div>{inset}'
             '<div class="rule"></div></div>')
 
@@ -417,6 +420,7 @@ def compose(plan: dict, shots: list[dict], take=lambda of: 0) -> tuple[list[dict
         if editorial and s["kind"] == "screen":
             s["hold"] = bool(q and q.get("file") == s["file"] and q.get("look") == s["look"] and
                              not (q.get("portrait") or s.get("portrait") or q.get("milestones") or s.get("milestones")))
+            s["came"] = q["look"][-1] if q.get("file") == s["file"] and q.get("look") and s["look"] and not (s["hold"] or q.get("portrait") or q.get("milestones")) else None
         if s["kind"] == "screen" and not editorial:  # the same page as in the shot before: the camera goes on from where it was
             same = q.get("kind") == "screen" and q["file"] == s["file"] and q["camera_at"]
             s["before"] = {n: same[n] for n in ("z", "x", "y", "box")} if same else None
@@ -433,14 +437,14 @@ def compose(plan: dict, shots: list[dict], take=lambda of: 0) -> tuple[list[dict
             source = s.get("clip") or s.get("still")
             one = {k: s.get(k) for k in LOOKS} | ({"snug": True} if s.get("snug") else {}) | {"title": s["title"], "source": [Path(source).name, Path(source).stat().st_size if Path(source).is_file() else 0] if source else []}
             if editorial:
-                one.update(milestones=s.get("milestones"), hold=s.get("hold"), presentation=plan["presentation"], label=s.get("label"), headline=s.get("headline"),
+                one.update(milestones=s.get("milestones"), hold=s.get("hold"), came=s.get("came"), presentation=plan["presentation"], label=s.get("label"), headline=s.get("headline"),
                            badge=Path(s["badge"]).name if s.get("badge") else "", portrait=s.get("portrait"))
             spec.append(one | {"take": take(name_of(one))})
-        out.append({"key": name_of(*(["editorial-v1"] if editorial else []), spec, plan["ratio"], captions, run[0] == 0, run[-1] == len(shots) - 1, [s["cursor"] == first for s in part if s.get("cursor")]),
+        out.append({"key": name_of(*(["editorial-v2"] if editorial else []), spec, plan["ratio"], captions, run[0] == 0, run[-1] == len(shots) - 1, [s["cursor"] == first for s in part if s.get("cursor")]),
                     "shots": [s["n"] for s in part], "specs": [name_of({k: v for k, v in one.items() if k != "take"}) for one in spec],
                     "at": base, "dur": snap(sum(s["dur"] for s in part)), "body": body, "data": data, "media": media, "w": w, "h": h, "title": plan["title"]})
         cues += [(name, base + at) for name, at in heard]
-    return out, [] if editorial else sorted(cues, key=lambda c: c[1])
+    return out, [] if editorial and not plan.get("music") else sorted(cues, key=lambda c: c[1])
 
 
 def scene(plan: dict, shots: list[dict], base: float, w: int, h: int, opens: bool, closes: bool, first: str) -> tuple[list, list, dict, list]:
@@ -484,6 +488,8 @@ def scene(plan: dict, shots: list[dict], base: float, w: int, h: int, opens: boo
                 d.update(brief=True, hold=s.get("hold"), markers=bool(s.get("milestones")))
                 if s.get("milestones") or s.get("portrait") and s.get("badge"):
                     d.pop("page")
+                elif not s.get("hold"):
+                    cues.extend(("tick", l["t"] + l["move"] * .8) for l in p["looks"])  # the camera lands on the proof
                 whole = layout(plan, s, p, layer, w, files, i)
             else:
                 whole = f'<div class="desk">{layer}</div>'
