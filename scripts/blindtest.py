@@ -46,6 +46,11 @@ def post_text(drafts: dict, platform: str, reply: str) -> str:
     return block.group(1).strip() if block else ""
 
 
+def usable(text: str) -> bool:
+    """A held-out post is a test item only if it says something a brief can carry (not a bare link)."""
+    return len(re.sub(r"https?://\S+|@\w+", "", text).split()) >= 8
+
+
 def newest(folder: Path, platform: str, n: int) -> list[str]:
     found = sorted(voice.samples(folder, platform, "orig"), key=lambda s: str(s.get("date", "")), reverse=True)
     return [s["text"] for s in found[:n]]
@@ -91,7 +96,7 @@ def measured(items: list[dict], lint_rules: dict) -> dict:
 
 def report(table: dict, picks: dict | None = None) -> str:
     keys = ["drafts", "median_words", "starts_lowercase_pct", "no_final_punctuation_pct", "emoji_pct",
-            "hashtag_pct", "em_dash_pct", "list_pct", "rule_hits_per_draft"]
+            "text_smiley_pct", "hashtag_pct", "em_dash_pct", "list_pct", "rule_hits_per_draft"]
     lines = ["# Blind test: measured", "", "| | " + " | ".join(table) + " |", "|---|" + "---|" * len(table)]
     for k in keys:
         lines.append(f"| {k.replace('_pct', ' %').replace('_', ' ')} | " + " | ".join(str(table[a].get(k, "")) for a in table) + " |")
@@ -150,7 +155,7 @@ def make(user: str, n: int, out: Path | None, model: str, workers: int) -> Path:
     items = []
     for platform in ("x", "linkedin"):
         held = [voice.read_sample(p) for p in sorted((home / "holdout" / user / platform).glob("*.md"), reverse=True)]
-        for s in [h for h in held if h.get("kind", "orig") == "orig"][: n // 2]:
+        for s in [h for h in held if h.get("kind", "orig") == "orig" and usable(h["text"])][: n // 2]:
             items.append({"id": f"{platform}-{s['id']}", "platform": platform, "real": s["text"], "url": s.get("url", "")})
     os.environ["NEATCONTENT_MODEL"] = model
     with ThreadPoolExecutor(workers) as pool:

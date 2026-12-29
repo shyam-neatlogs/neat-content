@@ -35,6 +35,10 @@ The prompt names the person who asked and says whether a personal voice is set u
   - Confirmed rules are hard rules. Habits and measured numbers are for your revise pass: after
     drafting, compare your draft to them and fix what differs (length, lowercase starts, final
     punctuation, emoji, hashtags).
+  - Do not caricature. A habit that shows in one real post in ten belongs in one draft in ten.
+    A smiley, a word in CAPS, a pet phrase, a signature sign-off: these are seasoning, and most of
+    their real posts have none. Leave them out by default; the plain version in their rhythm is
+    closer to them than a draft wearing every tic at once.
   - Their own voice wins over the company voice, except for facts and the brand name.
 - **No personal voice:** write in the company voice. Read `voice.md` in the pack.
 - Never write one person in another person's voice, and never load a voice for someone other than
@@ -73,7 +77,8 @@ reply ("give me the real number and I'll put it in the first line").
    it unless the person's own real posts do the same thing.
 6. Deliver (next section).
 
-When the ask is open ("write something about replay"), give two drafts that differ in angle, not in
+When the ask names no topic at all ("write me a post"), do not pick one: ask what it is about, in
+one line. When the ask is open ("write something about replay"), give two drafts that differ in angle, not in
 wording, as options with buttons. When the ask is specific, give one.
 
 ## Every command carries three intents (shown live in Slack)

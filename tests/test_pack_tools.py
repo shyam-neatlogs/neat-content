@@ -74,6 +74,15 @@ class LintTests(unittest.TestCase):
         found = lint.check("word " * 70 + "\U0001F680", "x", RULES, person)
         self.assertEqual([f["id"] for f in found], ["no-emoji"])
 
+    def test_a_habit_that_is_rare_for_the_person_is_flagged(self):
+        """A tic seen in 1 real post in 50 must not show up in every draft: that is parody."""
+        person = {"stats": {"text_smiley_pct": 2, "emoji_pct": 40, "hashtag_pct": 0}}
+        found = lint.check("we shipped it :) \U0001F680", "x", RULES, person)
+        self.assertEqual([(f["severity"], f["id"]) for f in found], [("warn", "rare-for-them")])
+        self.assertIn("2%", found[0]["message"])
+        self.assertEqual(lint.check("we shipped it", "x", RULES, person), [])
+        self.assertEqual(lint.check("we shipped it :)", "x", RULES, {}), [])  # no measurements: nothing to compare
+
     def test_command_exits_1_on_errors_and_0_on_warnings(self):
         with tempfile.TemporaryDirectory() as tmp:
             pack = Path(tmp)

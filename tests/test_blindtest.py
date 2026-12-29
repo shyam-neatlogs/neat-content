@@ -48,6 +48,11 @@ class BlindTestTests(unittest.TestCase):
         self.assertEqual(table["plain"]["no_final_punctuation_pct"], 0)
         self.assertEqual(table["engine"]["drafts"], 4)
 
+    def test_a_post_with_nothing_to_brief_is_not_a_test_item(self):
+        self.assertFalse(blindtest.usable("https://x.com/i/article/2133236961968345088"))
+        self.assertFalse(blindtest.usable("goated team \U0001F410"))
+        self.assertTrue(blindtest.usable("evals slow you down in the short run and speed you up in the long run"))
+
     def test_five_pasted_posts_are_the_newest_originals(self):
         with tempfile.TemporaryDirectory() as tmp:
             folder = Path(tmp) / "samples" / "x"

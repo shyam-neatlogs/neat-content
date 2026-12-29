@@ -17,6 +17,12 @@ import sys
 from pathlib import Path
 
 URL = re.compile(r"https?://\S+")
+# Habits measured on a person's real posts (stats.json). One that is rare for them is flagged in a draft.
+RARE_BELOW = 20
+HABITS = [("emoji_pct", re.compile("[\U0001F300-\U0001FAFF\u2600-\u27BF]"), "an emoji"),
+          ("text_smiley_pct", re.compile(r"(?<!\w)[:;]-?[)(PD|](?!\w)"), "a text smiley"),
+          ("hashtag_pct", re.compile(r"(?<![\w&/])#[A-Za-z]\w*"), "a hashtag"),
+          ("em_dash_pct", re.compile("\u2014"), "an em dash")]
 FLAGS = {"i": re.I, "m": re.M, "s": re.S}
 
 
@@ -51,7 +57,14 @@ def check(text: str, platform: str, rules: dict, person: dict | None = None) -> 
     limit = ((person.get("limits") or {}).get(platform) or {}).get("max_chars") or spec.get("max_chars")
     active = ((rules.get("all") or {}).get("rules") or []) + (spec.get("rules") or []) + (person.get("rules") or [])
     found = []
+    stats = person.get("stats") or {}
     for n, post in enumerate(split_posts(text), 1):
+        for key, pattern, what in HABITS:
+            hit = pattern.search(post)
+            if hit and key in stats and stats[key] < RARE_BELOW:
+                found.append({"severity": "warn", "id": "rare-for-them", "post": n, "match": hit.group(0),
+                              "message": f"Only {stats[key]}% of their real posts here have {what}. Take it out; "
+                                         "a habit this rare in every draft reads as parody."})
         if limit and length(post) > limit:
             found.append({"severity": "error", "id": "too-long", "post": n, "match": "",
                           "message": f"{length(post)} characters; the limit here is {limit}. Cut it or split it."})
@@ -77,7 +90,8 @@ def main(argv) -> int:
         print(f"No rules found in {pack / 'lint.json'}.")
         return 2
     persona = os.environ.get("NEATCONTENT_PERSONA", "")
-    person = {**load(Path(persona) / "lint.json"), "limits": load(Path(persona) / "profile.json").get("limits")} if persona else {}
+    person = {**load(Path(persona) / "lint.json"), "limits": load(Path(persona) / "profile.json").get("limits"),
+              "stats": (load(Path(persona) / "stats.json").get(args.platform) or {}).get("orig")} if persona else {}
     errors = 0
     for name in args.files:
         try:
