@@ -386,7 +386,7 @@ def work(bot, job: jobs.Job) -> jobs.Result:
 
 def forget(bot, user: str) -> None:
     def erase(db):
-        for table in ("voice_reviews", "writing_turns", "edit_patterns", "post_outcomes", "interests", "stories", "suggestions"):
+        for table in ("watches", "seen_public", "routes", "team_updates", "author_forms", "brief_threads", "intake_settings", "voice_reviews", "writing_turns", "edit_patterns", "post_outcomes", "interests", "stories", "suggestions"):
             if db.execute("select 1 from sqlite_master where type='table' and name=?", (table,)).fetchone():
                 db.execute(f"delete from {table} where user=?", (user,))
     bot.store.run(erase)
@@ -410,6 +410,10 @@ def on_press(bot, body: dict) -> None:
         return
     if owner != user:  # a voice is its owner's to give, to judge and to delete
         bot.whisper(channel, thread, user, "Only the person this is about can answer that.")
+        return
+    if engine.enabled() and aid.startswith("neatcontent_learn_brief_"):
+        from . import briefs
+        briefs.open_view(bot,user,channel,thread,aid,rest,body.get("trigger_id",""))
         return
     name = bot.name_of(user)
 

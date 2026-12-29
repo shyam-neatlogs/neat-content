@@ -20,7 +20,7 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
-from . import choices, edit, engine, feedback, film, jobs, learn, mcp, personas, progress, slackui, suggestions
+from . import briefs, choices, edit, engine, feedback, film, jobs, learn, mcp, personas, progress, slackui, suggestions
 from .store import Store
 
 log = logging.getLogger("neatcontent")
@@ -138,12 +138,19 @@ class Bot:
             if not quiet:
                 self.client.chat_postMessage(channel=channel, thread_ts=thread, text=NOT_ALLOWED)
             return
-        if learn.on_message(self, event):  # about how they write, not a request for a draft
+        if briefs.intercept(self, event, quiet):
             return
-        ahead = self.queue.qsize() + (1 if self.busy else 0)
+        if learn.on_message(self, event):
+            return
         job = jobs.Job(channel=channel, thread=thread, user=user, text=event.get("text", ""), ts=ts)
         job.team = event.get("team") or event.get("user_team") or self.team
         job.quiet = quiet
+        self.enqueue(job)
+
+    def enqueue(self,job):
+        """Queue a validated request without interpreting embedded material as commands."""
+        ahead = self.queue.qsize() + (1 if self.busy else 0)
+        channel,thread,quiet=job.channel,job.thread,job.quiet
         self.remember(job)  # first: the request is kept whatever Slack does next
         self.queue.put(job)
         if quiet:
@@ -298,6 +305,7 @@ class Bot:
                 if mcp.status(self.store, job.ref) == "cancelled":
                     return jobs.Result(ok=False, reply="cancelled")
                 mcp.mark(self.store, job.ref, "running")
+            briefs.followup(self, job)
             job.user_name = job.user_name or self.name_of(job.user)
             if job.kind == "learn":
                 result = learn.work(self, job)
@@ -320,7 +328,7 @@ class Bot:
             watcher = threading.Thread(target=watch, daemon=True)
             watcher.start()
             kwargs = {"runner": self.runner} if self.runner else {}
-            context = self.context(job)
+            context = "" if job.kind in ("brief","internal","analysis","suggestion") else self.context(job)
             result = jobs.run_job(job, self.home, context=context, progress=path, **kwargs)
             done.set()
             watcher.join(timeout=5)
@@ -328,7 +336,10 @@ class Bot:
             if result.reply.strip() == jobs.NOREPLY and not result.files:
                 ui.status("")
                 return result  # not for us: say nothing
-            plan = film.plan_in(self, job, result)
+            if job.kind in ("analysis","internal"):
+                ui.finish(progress.read(path),result.reply,result.ok,time.monotonic()-started,"",False)
+                return result
+            plan = None if job.kind in ("brief","suggestion") else film.plan_in(self, job, result)
             if plan:
                 ui.finish(progress.read(path), result.reply, True, time.monotonic() - started, "", False)
                 film.show_plan(self, job, result, plan)
@@ -336,6 +347,12 @@ class Bot:
             doc = choices.load(result.out_dir) if result.out_dir else {}
             options = bool(doc.get("choices"))  # a pick between drafts comes first; the verdict buttons after it
             is_draft = bool(result.ok and not options and (result.drafts or result.files or "```" in result.reply))
+            if job.company:
+                ui.finish(progress.read(path), result.reply, result.ok, time.monotonic() - started, "", False)
+                self.deliver(job, result, doc)
+                if result.ok and not options:
+                    briefs.after(self, job, result)
+                return result
             if result.ok and result.drafts and not options:  # options and half-written files are not drafts
                 self.store.save_drafts(job.user, job.channel, job.thread, result.debug.get("run", 0),
                                        jobs.clean_ask(job.text), result.drafts, key)
@@ -345,6 +362,11 @@ class Bot:
             ui.finish(progress.read(path), result.reply, result.ok, time.monotonic() - started,
                       feedback.draft_value(job.user, key), is_draft, learn.invite(self, job))
             self.deliver(job, result, doc)
+            if engine.enabled() and result.ok and not options:
+                try:
+                    briefs.after(self,job,result)
+                except Exception as error:
+                    log.warning("publication form unavailable: %s",type(error).__name__)
             return result
         except Exception as error:
             log.exception("job failed")
@@ -651,6 +673,11 @@ def main() -> None:
     def pressed(ack, body):
         ack()
         bot.on_feedback(body)
+
+    @app.view(briefs.VIEW)
+    def author_form(ack,body,view):
+        ack()
+        briefs.submit(bot,(body.get("user") or {}).get("id",""),view)
 
     @app.view(feedback.VIEW)
     def typed(ack, body, view):

@@ -44,9 +44,11 @@ def enabled():
 
 
 def init(store):
-    from . import outcomes, suggestions
+    from . import briefs, outcomes, suggestions
 
-    store.run(lambda db: db.executescript(SCHEMA + outcomes.SCHEMA + suggestions.SCHEMA))
+    store.run(lambda db: db.executescript(SCHEMA + outcomes.SCHEMA + suggestions.SCHEMA + briefs.SCHEMA))
+    store.add_column("stories","detected","integer default 0")
+    store.add_column("stories","audience","text default 'topics'")
     store.add_column("voice_reviews", "accepted", "real")
 
 
@@ -351,7 +353,9 @@ def record(bot, job, key, result, complete=True, hint=None):
         if links:
             parent = links[0]["parent_key"] or ""
     kind = prev[0]["format"] if parent and prev else "orig"
-    if not parent:
+    if job.writing_format:
+        kind = job.writing_format
+    elif not parent:
         if re.search(r"\b(?:reply|comment)\b", ask, re.IGNORECASE):
             kind = "reply"
         elif re.search(r"\bquote\b", ask, re.IGNORECASE):

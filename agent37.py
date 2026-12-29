@@ -42,6 +42,7 @@ SECRETS = Path.home() / ".config/secrets/neat-content/slack.env"
 SLACK_KEYS = {"SLACK_BOT_TOKEN": "xoxb-", "SLACK_APP_TOKEN": "xapp-", "NEATCONTENT_ALLOWED_USERS": ""}
 # Only the bot's own code sees these; a run never inherits them (jobs.KEEP_NAME). Films need the first, reading
 # profile pages the second. The bot works without either.
+FEATURE_KEYS = {"NEATCONTENT_" + name for name in ("ENGINE", "BRIEFS", "SUGGESTIONS", "ROUTER", "WATCH")}
 MEDIA_KEYS = {"ELEVENLABS_API_KEY": "", "FIRECRAWL_API_KEY": "fc-"}
 DATA = Path(os.environ.get("NEATCONTENT_HOME", str(Path.home() / "neat-content/data")))  # on this Mac
 REMOTE = "/home/node/neatcontent"  # the bot's data on the machine's disk
@@ -289,11 +290,19 @@ def read_secrets(path=SECRETS):
             continue
         name, _, value = line.partition("=")
         name, value = name.strip(), value.strip().strip('"').strip("'")
-        require(name in SLACK_KEYS or name in MEDIA_KEYS,
-                f"Unexpected name in {path.name} (line not shown). Allowed: {', '.join([*SLACK_KEYS, *MEDIA_KEYS])}")
+        require(name in SLACK_KEYS or name in MEDIA_KEYS or name in FEATURE_KEYS,
+                f"Unexpected name in {path.name} (line not shown). Allowed: {', '.join([*SLACK_KEYS, *MEDIA_KEYS, *sorted(FEATURE_KEYS)])}")
+        if name in FEATURE_KEYS:
+            require(value in ("0", "1"), f"{name} must be 0 or 1.")
         if name in MEDIA_KEYS:
             require(value_ok(value, MEDIA_KEYS[name]), f"{name} does not look right (value not shown).")
         values[name] = value
+    for child, parent in (("BRIEFS", "ENGINE"), ("SUGGESTIONS", "ENGINE"),
+                          ("ROUTER", "SUGGESTIONS"), ("WATCH", "SUGGESTIONS")):
+        if values.get("NEATCONTENT_" + child) == "1":
+            require(values.get("NEATCONTENT_" + parent) == "1", f"{child} requires {parent}.")
+    if values.get("NEATCONTENT_WATCH") == "1":
+        require(values.get("FIRECRAWL_API_KEY"), "WATCH requires the public profile provider.")
     for name, prefix in SLACK_KEYS.items():
         require(values.get(name), f"{name} is missing or empty in {path.name}.")
         require(value_ok(values[name], prefix), f"{name} does not look right (value not shown).")
@@ -380,9 +389,12 @@ CHECK = r'''
 cd /opt/neatcontent
 export NEATCONTENT_HOME={remote} DISABLE_AUTOUPDATER=1
 echo "== tests"
-venv/bin/python -B -m unittest discover -s tests -t . -q 2>&1 | tail -3
+unset NEATCONTENT_ENGINE NEATCONTENT_BRIEFS NEATCONTENT_SUGGESTIONS NEATCONTENT_ROUTER NEATCONTENT_WATCH
+report=$(venv/bin/python -B -m unittest discover -s tests -t . -q 2>&1) || {{ echo "$report" | tail -25; exit 1; }}
+echo "$report" | tail -3
 echo "== sandbox check (two real runs)"
-venv/bin/python -B scripts/check_sandbox.py 2>&1 | tail -25
+report=$(venv/bin/python -B scripts/check_sandbox.py 2>&1) || {{ echo "$report" | tail -25; exit 1; }}
+echo "$report" | tail -25
 '''
 
 
@@ -390,7 +402,9 @@ def check(identifier):
     """The unit tests, then the real sandbox check, on the machine itself. The bot starts only after a pass."""
     instance(identifier)
     require(signed_in(identifier), "Claude is not signed in on the machine yet: run `login` first.")
-    print(execute(identifier, CHECK.format(remote=REMOTE), check=False).get("stdout", "").strip())
+    result = execute(identifier, CHECK.format(remote=REMOTE), check=False)
+    print(result.get("stdout", "").strip())
+    require(result.get("exit_code") == 0, "Tests or sandbox check failed.")
 
 
 def update(identifier, revision):

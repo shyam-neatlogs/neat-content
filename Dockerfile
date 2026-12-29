@@ -41,6 +41,7 @@ COPY pack /opt/neatcontent/pack
 COPY skill /opt/neatcontent/skill
 COPY scripts /opt/neatcontent/scripts
 COPY tests /opt/neatcontent/tests
+COPY clients /opt/neatcontent/clients
 COPY boot /opt/neatcontent/boot
 RUN chmod 0755 /opt/neatcontent/bin/* /opt/neatcontent/boot/*.sh \
  && chown -R root:root /opt/neatcontent \
