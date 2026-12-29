@@ -324,16 +324,17 @@ class ChoiceTests(unittest.TestCase):
         self.assertIn("Go with B and build the full screen", body)
         # click "B · Paper" on the button row
         slack.calls.clear()
-        bot.on_choice({"user": {"id": "U2"}, "channel": {"id": "C1"}, "team": {"id": "T1"},
+        row = [b for b in decision["blocks"] if b["type"] == "actions"][0]
+        bot.on_choice({"user": {"id": "U1"}, "channel": {"id": "C1"}, "team": {"id": "T1"},
                        "message": {"ts": "300.1", "thread_ts": "100.1", "blocks": decision["blocks"]},
                        "actions": [{"action_id": "neatcontent_choice_row_1", "action_ts": "300.2",
-                                    "text": {"type": "plain_text", "text": "B · Paper"},
+                                    "block_id": row["block_id"], "text": {"type": "plain_text", "text": "B · Paper"},
                                     "value": "Go with B and build the full screen"}]})
         update = [c[1] for c in slack.calls if c[0] == "update"][0]
         self.assertIn("picked *B · Paper*", json.dumps(update["blocks"], ensure_ascii=False))
         self.assertNotIn('"actions"', json.dumps(update["blocks"]))
         job = bot.queue.get_nowait()
-        self.assertEqual((job.thread, job.user), ("100.1", "U2"))
+        self.assertEqual((job.thread, job.user), ("100.1", "U1"))
         self.assertIn("Go with B and build the full screen", job.text)
 
 

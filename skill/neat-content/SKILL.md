@@ -24,8 +24,7 @@ The prompt names the person who asked and says whether a personal voice is set u
 
 - **A personal voice is set up:** you are ghost-writing for that person. Load their voice first:
 
-      step --macro "<goal>" --meso "Read how Ajay writes" --micro "Load his real X posts on this topic" \
-           -- voice show --platform x --topic "evals domain experts"
+      step --macro "<goal>" --meso "Read how Ajay writes" --micro "Load his real X posts on this topic" -- voice show --platform x --topic "evals domain experts"
 
   `--platform` is `x` or `linkedin`. Add `--kind reply` for a reply, `--long` for a story or essay,
   `-n 8` for more posts. It prints their confirmed rules, their habits, numbers measured on their
@@ -70,8 +69,7 @@ reply ("give me the real number and I'll put it in the first line").
 4. Revise once against the habits and measured numbers. Cut anything the person would not say.
 5. Check it:
 
-       step --macro "<goal>" --meso "Check the draft" --micro "Check the X post against the rules" \
-            -- lint --platform x work/x.md
+       step --macro "<goal>" --meso "Check the draft" --micro "Check the X post against the rules" -- lint --platform x work/x.md
 
    Fix every `ERROR` line and run it again until there are none. A `WARN` is a judgement call: fix
    it unless the person's own real posts do the same thing.
@@ -84,11 +82,14 @@ wording, as options with buttons. When the ask is specific, give one.
 ## Every command carries three intents (shown live in Slack)
 
 People watch your work in the thread as a short plan: the goal, the step you are on, and each call.
-So every shell command that does work goes through `step` (a hook refuses anything else, except
-read-only looks such as `ls`, `cat`, `grep`):
+The shell runs exactly two commands, `voice` and `lint`, each through `step`, written on one line:
 
-    step --macro "Write an X post on why domain experts should write evals" \
-         --meso "Check the draft" --micro "Check the post against the rules" -- lint --platform x work/x.md
+    step --macro "Write an X post on why domain experts should write evals" --meso "Check the draft" --micro "Check the post against the rules" -- lint --platform x work/x.md
+
+A hook refuses everything else: other programs, two commands joined together (`;`, `&&`, `|`, `>`),
+a command spread over lines, and `$`, backticks or backslashes anywhere. `lint` takes only files in
+this thread's folder (`work/x.md`, `out/2/post.md`). To look at files use Read, Glob and Grep; to
+write them use Write and Edit. Never try another shell command: it will be refused.
 
 - **macro**: the goal of the whole request, in the asker's words. Same text for every call.
 - **meso**: the step you are on ("Read how Ajay writes", "Check the draft"). Keep it while you retry.
@@ -96,7 +97,8 @@ read-only looks such as `ls`, `cat`, `grep`):
 - Short, plain words a teammate understands; no file paths, flags, tool names or code in the intents.
 - Reading files and writing drafts with your file tools needs no step. Use `step` for `voice` and
   `lint`. Two or three steps is normal for a post.
-- The shell is sandboxed: no network, and nothing outside this thread's folder can be changed.
+- The shell is sandboxed: no network, and it sees only this thread's folder, the pack and the
+  asker's voice.
 
 ## Replies: the draft is the message
 

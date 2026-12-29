@@ -23,26 +23,10 @@ def hook(command):
 
 
 class StepTests(unittest.TestCase):
-    def test_hook_requires_step_for_work_but_not_looks(self):
-        self.assertEqual(hook("ls work && cat work/a.json | head")[0], 0)
-        self.assertEqual(hook('step --macro a --meso b --micro c -- facet --doc x.facet --headless build @b.json')[0], 0)
-        code, err = hook("facet --doc x.facet --headless build @b.json")
-        self.assertEqual(code, 2)
-        self.assertIn("step --macro", err)
-        self.assertEqual(hook("ls && python3 work/make.py")[0], 2)
-        self.assertEqual(hook('echo hi; step --macro a --meso b --micro c -- lint --platform x work/x.md')[0], 0)
-        self.assertEqual(hook("FOO=1 python3 x.py")[0], 2)
-
-    def test_hook_refuses_secrets_even_through_step(self):
-        for command in ("cat ~/.config/secrets/neat-content/slack.env", "cat ~/.ssh/id_ed25519",
-                        'step --macro a --meso b --micro c -- sh -c "echo $SLACK_BOT_TOKEN"',
-                        "grep KEY .env", "security find-generic-password -s x -w"):
-            self.assertEqual(hook(command)[0], 2, command)
-
     def test_hook_lets_ordinary_words_through(self):
-        ok = 'step --macro "Write a post about token costs and secret sauce" --meso "Draft" --micro "Check the password reset copy" -- lint out/1/post.md'
-        self.assertEqual(hook(ok)[0], 0)
-        self.assertEqual(hook("cat pack/environment.md")[0], 0)
+        ok = ('step --macro "Write a post about token costs and secret sauce" --meso "Draft" '
+              '--micro "Check the password reset copy" -- lint --platform x out/1/post.md')
+        self.assertEqual(hook(ok)[0], 0)  # the hook's other cases are in test_lockdown
 
     def test_step_needs_all_three_intents(self):
         with self.assertRaises(SystemExit):

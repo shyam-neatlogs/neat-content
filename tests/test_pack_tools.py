@@ -123,10 +123,38 @@ class PersonaTests(unittest.TestCase):
         self.assertIn("a long quoted post", quote["quoted"])
         self.assertEqual(len(list((self.folder / "samples" / "linkedin").glob("*.md"))), 1)  # 1 held out, 1 repost dropped
 
-    def test_newest_originals_are_held_out_where_the_agent_cannot_read(self):
+    def test_newest_originals_are_held_out_outside_the_voice_folder(self):
+        """Where they are kept. That a run cannot reach that place is the sandbox's job (test_lockdown)."""
         held = list((self.home / "holdout" / "U7" / "x").glob("*.md"))
         self.assertEqual([p.name for p in held], ["2026-12-25-111.md"])
         self.assertFalse((self.folder / "samples" / "x" / "2026-12-25-111.md").exists())
+        self.assertNotIn(self.folder, held[0].parents)
+
+    def test_a_rebuild_leaves_no_post_from_the_last_build_behind(self):
+        """A post held out now must not stay readable because an earlier build filed it as a sample."""
+        tmp = Path(self.tmp.name)
+        before = {p.name for p in (self.folder / "samples" / "x").glob("*.md")}
+        build_persona.build(self.home, "U7", "Ajay", x_posts=tmp / "x.txt", linkedin_posts=tmp / "li.txt",
+                            holdout=2, source="public posts")
+        held = {p.name for p in (self.home / "holdout" / "U7" / "x").glob("*.md")}
+        kept = {p.name for p in (self.folder / "samples" / "x").glob("*.md")}
+        self.assertGreater(len(held), 1)
+        self.assertEqual(held & kept, set())
+        self.assertLess(len(kept), len(before))
+        build_persona.build(self.home, "U7", "Ajay", x_posts=tmp / "x.txt", linkedin_posts=tmp / "li.txt",
+                            holdout=1, source="public posts")
+        self.assertEqual({p.name for p in (self.home / "holdout" / "U7" / "x").glob("*.md")}, {"2026-12-25-111.md"})
+
+    def test_a_rebuild_keeps_what_the_person_set(self):
+        tmp = Path(self.tmp.name)
+        profile = json.loads((self.folder / "profile.json").read_text())
+        profile.update(consent="given 2026-12-29", limits={"x": {"max_chars": 25000}})
+        (self.folder / "profile.json").write_text(json.dumps(profile))
+        build_persona.build(self.home, "U7", "Ajay", x_posts=tmp / "x.txt", linkedin_posts=tmp / "li.txt",
+                            holdout=1, source="public posts, again")
+        after = json.loads((self.folder / "profile.json").read_text())
+        self.assertEqual((after["consent"], after["limits"]), ("given 2026-12-29", {"x": {"max_chars": 25000}}))
+        self.assertEqual(after["source"], "public posts, again")
 
     def test_everything_from_the_held_out_days_is_held_out(self):
         """A reply or quote from the same days could carry a held-out post's topic to the writer."""

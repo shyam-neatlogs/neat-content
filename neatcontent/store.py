@@ -27,6 +27,14 @@ class Store:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self.lock = threading.Lock()
         self.run(lambda db: db.executescript(SCHEMA))
+        self.add_column("drafts", "job", "text")  # which request the draft answered (channel:ts)
+
+    def add_column(self, table: str, column: str, kind: str) -> None:
+        """Add a column to a file made by an earlier version."""
+        def work(db):
+            if column not in [r[1] for r in db.execute(f"pragma table_info({table})")]:
+                db.execute(f"alter table {table} add column {column} {kind}")
+        self.run(work)
 
     def run(self, work):
         with self.lock:
@@ -52,11 +60,13 @@ class Store:
         return self.rows("select * from events where channel=? and thread=? order by id", channel, thread)
 
     # drafts -----------------------------------------------------------------------------
-    def save_drafts(self, user: str, channel: str, thread: str, run: int, ask: str, drafts: dict) -> None:
+    def save_drafts(self, user: str, channel: str, thread: str, run: int, ask: str, drafts: dict,
+                    job: str = "") -> None:
         def work(db):
             for platform, body in drafts.items():
-                db.execute("insert into drafts (at, user, channel, thread, run, platform, ask, body) "
-                           "values (?,?,?,?,?,?,?,?)", (now(), user, channel, thread, run, platform, ask[:2000], body))
+                db.execute("insert into drafts (at, user, channel, thread, run, platform, ask, body, job) "
+                           "values (?,?,?,?,?,?,?,?,?)",
+                           (now(), user, channel, thread, run, platform, ask[:2000], body, job))
         self.run(work)
 
     def drafts(self, user: str, channel: str, thread: str) -> list[dict]:
@@ -64,10 +74,11 @@ class Store:
                          user, channel, thread)
 
     # rules ------------------------------------------------------------------------------
-    def add_rule(self, user: str, rule: str, channel: str = "", thread: str = "") -> int:
+    def add_rule(self, user: str, rule: str, channel: str = "", thread: str = "", status: str = "pending") -> int:
+        """A rule starts as a question (pending). Only the person's own press makes it active."""
         return self.run(lambda db: db.execute(
             "insert into rules (at, user, rule, status, channel, thread) values (?,?,?,?,?,?)",
-            (now(), user, rule.strip()[:500], "active", channel, thread)).lastrowid)
+            (now(), user, rule.strip()[:500], status, channel, thread)).lastrowid)
 
     def rule(self, rule_id: int) -> dict | None:
         found = self.rows("select * from rules where id=?", rule_id)

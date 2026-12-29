@@ -12,6 +12,7 @@ from __future__ import annotations
 import argparse
 import json
 import re
+import shutil
 import statistics
 import time
 from pathlib import Path
@@ -114,6 +115,10 @@ def build(home: Path, user: str, name: str, x_posts: Path | None = None, x_repli
             cut = min(cut, originals[holdout - 1])
     stats: dict = {}
     for platform in ("x", "linkedin"):
+        # Start clean: a post filed as a sample by an earlier build must not stay readable once it is held out.
+        for old in (folder / "samples" / platform, held / platform):
+            if old.is_dir() and not old.is_symlink():
+                shutil.rmtree(old)
         mine = [p for p in posts if p["platform"] == platform]
         for p in mine:
             write_sample((held if p["date"] >= cut else folder / "samples") / platform, p)
@@ -122,9 +127,14 @@ def build(home: Path, user: str, name: str, x_posts: Path | None = None, x_repli
         stats[platform] = {k: v for k, v in stats[platform].items() if v}
     folder.mkdir(parents=True, exist_ok=True)
     (folder / "stats.json").write_text(json.dumps(stats, indent=1))
+    try:  # what the person set stays: whether they agreed, and their own limits
+        before = json.loads((folder / "profile.json").read_text())
+    except (OSError, ValueError):
+        before = {}
     (folder / "profile.json").write_text(json.dumps({
-        "name": name, "slack_user": user, "status": "provisional", "consent": "pending", "source": source,
-        "built": time.strftime("%Y-%m-%d", time.gmtime()), "limits": {}}, indent=1))
+        "name": name, "slack_user": user, "status": before.get("status", "provisional"),
+        "consent": before.get("consent", "pending"), "source": source,
+        "built": time.strftime("%Y-%m-%d", time.gmtime()), "limits": before.get("limits") or {}}, indent=1))
     if persona_md:
         (folder / "persona.md").write_text(Path(persona_md).read_text())
     for name_, start in (("rules.md", ""), ("CHANGELOG.md", f"- {time.strftime('%Y-%m-%d')}: built from {source}.\n")):

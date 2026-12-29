@@ -7,14 +7,18 @@ import re
 import time
 from pathlib import Path
 
-NEVER = r"\b(no|never|not|don'?t|do not|without|stop|avoid|hate)\b.*"
+# "never" close to the thing, in the same clause. A rule we fail to read is still shown to the writer
+# in rules.md; a rule we over-read ("no more than one hashtag", "I don't mind emojis") would fail good
+# drafts, so when in doubt there is no check.
+NEVER = (r"\b(?:no|never|don'?t|do not|doesn'?t|does not|without|stop|avoid|hate|drop|skip|remove)\b"
+         r"(?!\s+(?:mind|more than|only|be shy|care))(?:[ \t]+(?!and\b|but\b|or\b)[\w'\u2019-]+){0,3}[ \t]+")
 # A confirmed rule in plain words that a script can also check: (id, what the rule says, what breaks it).
 CHECKS = [
-    ("no-emoji", NEVER + r"\bemoji", "[\U0001F300-\U0001FAFF\u2600-\u27BF]", "an emoji"),
-    ("no-smiley", NEVER + r"\bsmil", r"(?<!\w)[:;]-?[)(PD|](?!\w)", "a text smiley"),
-    ("no-hashtag", NEVER + r"\bhashtag", r"(?<![\w&/])#[A-Za-z]\w*", "a hashtag"),
-    ("no-em-dash", NEVER + r"\b(em[- ]?dash|dashes)", "\u2014", "an em dash"),
-    ("no-exclamation", NEVER + r"\bexclamation", "!", "an exclamation mark"),
+    ("no-emoji", NEVER + r"emoji", "[\U0001F300-\U0001FAFF\u2600-\u27BF]", "an emoji"),
+    ("no-smiley", NEVER + r"smil", r"(?<!\w)[:;]-?[)(PD|](?!\w)", "a text smiley"),
+    ("no-hashtag", NEVER + r"hashtag", r"(?<![\w&/])#[A-Za-z]\w*", "a hashtag"),
+    ("no-em-dash", NEVER + r"(?:em[- ]?dash|dashes)", "\u2014", "an em dash"),
+    ("no-exclamation", NEVER + r"exclamation", "!", "an exclamation mark"),
 ]
 
 

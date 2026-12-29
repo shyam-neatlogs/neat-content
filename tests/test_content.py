@@ -81,21 +81,9 @@ class ContentTests(unittest.TestCase):
         upload = [c[1] for c in slack.calls if c[0] == "upload"][0]
         self.assertEqual(sorted(f["filename"] for f in upload["file_uploads"]), ["blog.md", "notes.txt"])
 
-    def test_secrets_never_reach_the_agent(self):
-        runner = fake_claude()
-        bot = app.Bot(FakeSlack(), self.home, runner)
-        secrets = {"SLACK_BOT_TOKEN": "x", "ELEVENLABS_API_KEY": "x", "DATABASE_URL": "x",
-                   "AWS_SECRET_ACCESS_KEY": "x", "MY_PASSWORD": "x", "ANTHROPIC_API_KEY": "kept"}
-        with mock.patch.dict(os.environ, secrets):
-            self.run_one(bot)
-        env = runner.seen[0]["env"]
-        for name in secrets:
-            if name != "ANTHROPIC_API_KEY":
-                self.assertNotIn(name, env)
-        self.assertEqual(env["ANTHROPIC_API_KEY"], "kept")  # Claude's own sign-in is not ours to remove
-        self.assertIn("PATH", env)
-
-    def test_run_is_locked_down(self):
+    def test_run_flags(self):
+        """Which flags the run starts with. What they add up to is checked in test_lockdown; that they
+        hold on a real machine can only be shown by a real run (see README, "Checking the sandbox")."""
         runner = fake_claude()
         bot = app.Bot(FakeSlack(), self.home, runner)
         self.run_one(bot)
@@ -106,14 +94,9 @@ class ContentTests(unittest.TestCase):
         self.assertIn("--restricted", cmd)
         self.assertIn("--strict-mcp-config", cmd)
         self.assertEqual(flag(call, "--tools"), "Read,Write,Edit,Glob,Grep,Bash")
-        settings = json.loads(flag(call, "--settings"))
-        allow = settings["permissions"]["allow"]
-        self.assertIn(f"Edit(/{call['cwd']}/**)", allow)  # writes: this thread's folder only
+        allow = json.loads(flag(call, "--settings"))["permissions"]["allow"]
+        self.assertIn(f"Edit(/{call['cwd']}/**)", allow)  # the file tools write in this thread's folder only
         self.assertFalse([rule for rule in allow if rule in ("Edit", "Write")])
-        self.assertTrue(settings["sandbox"]["enabled"])
-        hook = settings["hooks"]["PreToolUse"][0]
-        self.assertEqual(hook["matcher"], "Bash")
-        self.assertIn("require_step.py", hook["hooks"][0]["command"])
         self.assertIn(str(jobs.PACK), cmd[cmd.index("--add-dir") + 1:])
 
     def test_a_person_with_a_voice_folder_gets_it(self):

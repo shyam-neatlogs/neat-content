@@ -15,10 +15,12 @@ import re
 import sys
 import threading
 import time
+import urllib.error
+import urllib.parse
 import urllib.request
 from pathlib import Path
 
-from . import choices, feedback, jobs, personas, progress, slackui
+from . import choices, feedback, jobs, mcp, personas, progress, slackui
 from .store import Store
 
 log = logging.getLogger("neatcontent")
@@ -30,6 +32,33 @@ MAX_INPUT_FILES = 8
 MAX_INPUT_BYTES = 20 * 1024 * 1024
 INPUT_KINDS = ("image/", "application/pdf", "text/")
 MAX_CONTEXT_CHARS = 30000
+NOT_YOURS = "Only the person who asked for this can answer it. Mention me to get a draft of your own."
+SAME_PIECE = 0.1  # share of words two drafts must have in common to count as the same piece, reworked
+
+
+def slack_url(url: str) -> bool:
+    """A file address on Slack itself. The bot's token is sent nowhere else."""
+    try:
+        parts = urllib.parse.urlparse(url or "")
+        host = (parts.hostname or "").lower()
+    except ValueError:
+        return False
+    return parts.scheme == "https" and (host == "slack.com" or host.endswith(".slack.com"))
+
+
+class SlackOnly(urllib.request.HTTPRedirectHandler):
+    """urllib repeats the Authorization header when it follows a redirect: never off Slack."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        if not slack_url(newurl):
+            raise urllib.error.HTTPError(req.full_url, code, "redirect away from Slack refused", headers, fp)
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+def overlap(a: str, b: str) -> float:
+    """How many of their longer words two texts share (0 to 1)."""
+    one, two = ({w for w in re.findall(r"[a-z0-9']{4,}", t.lower())} for t in (a, b))
+    return len(one & two) / len(one | two) if one | two else 1.0
 
 
 def allowed_users() -> set[str] | None:
@@ -57,6 +86,8 @@ class Bot:
         self.me = None
         self.team = ""  # our workspace, from auth.test: streaming in channels needs it
         self.store = Store(Path(home))
+        self.lock = threading.Lock()  # files more than one thread rewrites: following.json, a person's rules
+        self.opener = urllib.request.build_opener(SlackOnly)
 
     # ---- jobs survive a restart ------------------------------------------------------
     def pending_dir(self):
@@ -81,11 +112,12 @@ class Bot:
             except Exception:
                 path.unlink(missing_ok=True)
                 continue
-            try:
-                self.client.chat_postMessage(channel=job.channel, thread_ts=job.thread,
-                                             text="I was restarted while on this. Picking it up again now.")
-            except Exception:
-                pass
+            if not job.quiet:  # a thread we only listen in may not be about us at all
+                try:
+                    self.client.chat_postMessage(channel=job.channel, thread_ts=job.thread,
+                                                 text="I was restarted while on this. Picking it up again now.")
+                except Exception:
+                    pass
             self.queue.put(job)
         return len(files)
 
@@ -103,16 +135,18 @@ class Bot:
         job = jobs.Job(channel=channel, thread=thread, user=user, text=event.get("text", ""), ts=ts)
         job.team = event.get("team") or event.get("user_team") or self.team
         job.quiet = quiet
-        if not quiet:
-            self.follow(channel, thread)
-        if quiet:
-            pass  # stay silent until we know the message is for us
-        elif ahead:  # only say something when the person would otherwise wait in silence
-            self.client.chat_postMessage(channel=channel, thread_ts=thread, text=QUEUED.format(n=ahead))
-        else:
-            slackui.ThreadUI(self.client, job, job.team).status()
-        self.remember(job)
+        self.remember(job)  # first: the request is kept whatever Slack does next
         self.queue.put(job)
+        if quiet:
+            return  # stay silent until we know the message is for us
+        try:
+            self.follow(channel, thread)
+            if ahead:  # only say something when the person would otherwise wait in silence
+                self.client.chat_postMessage(channel=channel, thread_ts=thread, text=QUEUED.format(n=ahead))
+            else:
+                slackui.ThreadUI(self.client, job, job.team).status()
+        except Exception as error:
+            log.warning("could not acknowledge the request: %s", type(error).__name__)
 
     # ---- threads the bot follows -----------------------------------------------------
     def following_path(self):
@@ -125,10 +159,20 @@ class Bot:
             return {}
 
     def follow(self, channel: str, thread: str) -> None:
-        data = self.following()
-        data[f"{channel}:{thread}"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
-        Path(self.home).mkdir(parents=True, exist_ok=True)
-        self.following_path().write_text(json.dumps(data))
+        with self.lock:  # two requests at once must not lose each other's thread
+            data = self.following()
+            data[f"{channel}:{thread}"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+            Path(self.home).mkdir(parents=True, exist_ok=True)
+            tmp = self.following_path().with_name("following.json.tmp")
+            tmp.write_text(json.dumps(data))
+            tmp.replace(self.following_path())
+
+    def whisper(self, channel: str, thread: str, user: str, text: str) -> None:
+        """A note only that person sees."""
+        try:
+            self.client.chat_postEphemeral(channel=channel, thread_ts=thread, user=user, text=text)
+        except Exception as error:
+            log.warning("could not send a private note: %s", type(error).__name__)
 
     def on_message(self, event: dict) -> None:
         """A DM is a request without a mention; so is a reply in a thread the bot is part of."""
@@ -184,11 +228,16 @@ class Bot:
         mime = f.get("mimetype", "")
         if not url or not self.token or not mime.startswith(INPUT_KINDS) or f.get("size", 0) > MAX_INPUT_BYTES:
             return None
+        if f.get("is_external") or f.get("mode") == "external" or not slack_url(url):
+            return None  # a file that lives elsewhere (Drive, Dropbox): our token is not for them
         name = re.sub(r"[^A-Za-z0-9._-]", "_", f.get("name") or f.get("id", "file"))[:80]
-        path = dest / f"{f.get('id', 'f')}-{name}"
+        path = dest / f"{jobs.safe(str(f.get('id', 'f')))}-{name}"
+        if path.is_symlink():
+            return None
         req = urllib.request.Request(url, headers={"Authorization": "Bearer " + self.token})
-        with urllib.request.urlopen(req, timeout=60) as resp, open(path, "wb") as out:
-            out.write(resp.read(MAX_INPUT_BYTES + 1)[:MAX_INPUT_BYTES])
+        with self.opener.open(req, timeout=60) as resp:
+            data = resp.read(MAX_INPUT_BYTES + 1)[:MAX_INPUT_BYTES]
+        path.write_bytes(data)
         return path
 
     def context(self, job: jobs.Job) -> str:
@@ -198,8 +247,8 @@ class Bot:
         except Exception as error:
             log.warning("could not read the thread: %s", type(error).__name__)
             return ""
-        inputs = jobs.thread_dir(job, self.home) / "inputs"
-        inputs.mkdir(parents=True, exist_ok=True)
+        jobs.thread_dir(job, self.home).mkdir(parents=True, exist_ok=True)
+        inputs = jobs.plain_dir(jobs.thread_dir(job, self.home) / "inputs")
         lines, saved = [], 0
         for m in messages:
             if job.ts and float(m.get("ts", 0)) > float(job.ts):
@@ -231,10 +280,16 @@ class Bot:
         self.busy = True
         started = time.monotonic()
         done = threading.Event()
+        result = None
         try:  # everything after the job is taken is inside: one bad job must never stop the worker
+            if job.ref:
+                if mcp.status(self.store, job.ref) == "cancelled":
+                    return jobs.Result(ok=False, reply="cancelled")
+                mcp.mark(self.store, job.ref, "running")
             job.user_name = job.user_name or self.name_of(job.user)
             path = jobs.thread_dir(job, self.home) / "progress" / f"{jobs.safe(job.ts or job.thread)}.jsonl"
-            path.parent.mkdir(parents=True, exist_ok=True)
+            jobs.thread_dir(job, self.home).mkdir(parents=True, exist_ok=True)
+            jobs.plain_dir(path.parent)
             ui = slackui.ThreadUI(self.client, job, self.team or job.team)
             if not job.quiet:
                 ui.status()
@@ -257,12 +312,15 @@ class Bot:
             if result.reply.strip() == jobs.NOREPLY and not result.files:
                 ui.status("")
                 return result  # not for us: say nothing
-            is_draft = bool(result.drafts or result.files or "```" in result.reply)
-            if result.drafts:
+            doc = choices.load(result.out_dir) if result.out_dir else {}
+            options = bool(doc.get("choices"))  # a pick between drafts comes first; the verdict buttons after it
+            is_draft = bool(result.ok and not options and (result.drafts or result.files or "```" in result.reply))
+            if result.ok and result.drafts and not options:  # options and half-written files are not drafts
                 self.store.save_drafts(job.user, job.channel, job.thread, result.debug.get("run", 0),
-                                       jobs.clean_ask(job.text), result.drafts)
-            ui.finish(progress.read(path), result.reply, result.ok, time.monotonic() - started, key, is_draft)
-            self.deliver(job, result)
+                                       jobs.clean_ask(job.text), result.drafts, key)
+            ui.finish(progress.read(path), result.reply, result.ok, time.monotonic() - started,
+                      feedback.draft_value(job.user, key), is_draft)
+            self.deliver(job, result, doc)
             return result
         except Exception as error:
             log.exception("job failed")
@@ -274,21 +332,37 @@ class Bot:
             return jobs.Result(ok=False, reply=type(error).__name__)
         finally:
             done.set()
+            if job.ref and mcp.status(self.store, job.ref) == "running":
+                try:
+                    mcp.mark(self.store, job.ref, "done" if result and result.ok else "failed",
+                             result or jobs.Result(ok=False, reply="Something broke on my side."))
+                except Exception:
+                    log.exception("could not record the job's end")
             self.forget(job)
             self.busy = False
             self.queue.task_done()
 
-    def deliver(self, job: jobs.Job, result: jobs.Result) -> None:
+    def deliver(self, job: jobs.Job, result: jobs.Result, doc: dict | None = None) -> None:
         """The reply text is already in the thread (slackui.finish). Option images go only into the
-        decision message (uploaded without sharing); every other file is posted in the thread."""
-        doc = choices.load(result.out_dir) if result.out_dir else {}
+        decision message (uploaded without sharing); every other file is posted in the thread.
+        Each part is sent on its own: one refusal from Slack does not cost the person the rest."""
+        if doc is None:
+            doc = choices.load(result.out_dir) if result.out_dir else {}
         option_files = choices.images(doc) if doc.get("choices") else set()
         shown = [p for p in result.files if p.name not in option_files]
         hidden = [p for p in result.files if p.name in option_files]
         if shown:
-            self.client.files_upload_v2(
-                channel=job.channel, thread_ts=job.thread,
-                file_uploads=[{"file": str(p), "filename": p.name, "title": p.stem} for p in shown])
+            try:
+                self.client.files_upload_v2(
+                    channel=job.channel, thread_ts=job.thread,
+                    file_uploads=[{"file": str(p), "filename": p.name, "title": p.stem} for p in shown])
+            except Exception as error:
+                log.warning("upload failed: %s", slackui._err(error))
+                try:
+                    self.client.chat_postMessage(channel=job.channel, thread_ts=job.thread,
+                                                 text="I wrote it but could not attach the file here. Ask me again and I'll resend it.")
+                except Exception:
+                    log.warning("could not say the upload failed")
         file_ids: dict[str, str] = {}
         if hidden:
             try:
@@ -298,21 +372,16 @@ class Bot:
                     file_ids[f.get("name") or f.get("title")] = f["id"]
             except Exception as error:
                 log.warning("private upload failed: %s", slackui._err(error))
-        if doc.get("blocks"):
-            try:
-                self.client.chat_postMessage(channel=job.channel, thread_ts=job.thread,
-                                             text="Details", blocks=doc["blocks"])
-            except Exception as error:
-                log.warning("extra blocks refused: %s", slackui._err(error))
         for rule in doc.get("remember") or []:  # a lasting preference they stated: saved only if they confirm
             try:
+                rule_id = self.store.add_rule(job.user, rule, job.channel, job.thread)  # waits as a question
                 self.client.chat_postMessage(channel=job.channel, thread_ts=job.thread,
                                              text=f"Remember this for next time? {rule}",
-                                             blocks=feedback.remember_blocks(job.user, rule))
+                                             blocks=feedback.remember_blocks(rule_id, rule))
             except Exception as error:
                 log.warning("remember question refused: %s", slackui._err(error))
         if doc.get("choices"):
-            text, blocks = choices.message(doc, file_ids)
+            text, blocks = choices.message(doc, file_ids, job.user)
             for attempt in range(5):  # a just-uploaded file needs a moment before an image block takes it
                 try:
                     self.client.chat_postMessage(channel=job.channel, thread_ts=job.thread, text=text, blocks=blocks)
@@ -322,9 +391,12 @@ class Bot:
                     time.sleep(3)
             # images would not show: share them in the thread, then the buttons alone
             if hidden:
-                self.client.files_upload_v2(
-                    channel=job.channel, thread_ts=job.thread,
-                    file_uploads=[{"file": str(p), "filename": p.name, "title": p.stem} for p in hidden])
+                try:
+                    self.client.files_upload_v2(
+                        channel=job.channel, thread_ts=job.thread,
+                        file_uploads=[{"file": str(p), "filename": p.name, "title": p.stem} for p in hidden])
+                except Exception as error:
+                    log.warning("upload failed: %s", slackui._err(error))
             blocks = [b for b in blocks if b.get("type") != "image"]
             self.client.chat_postMessage(channel=job.channel, thread_ts=job.thread, text=text, blocks=blocks)
 
@@ -341,6 +413,9 @@ class Bot:
                 if (b.get("accessory") or {}).get("action_id") == action.get("action_id"):
                     label = b["text"]["text"].split("\n")[0].strip("*")
         if not channel or not thread or not may_ask(user):
+            return
+        if choices.owner_of(action.get("block_id", "")) != user:  # the next round is written in the asker's voice
+            self.whisper(channel, thread, user, NOT_YOURS)
             return
         try:
             self.client.chat_update(channel=channel, ts=message.get("ts"), text=f"{self.name_of(user)} picked {label}",
@@ -373,75 +448,86 @@ class Bot:
         def say(text: str, blocks: list | None = None) -> None:
             self.client.chat_postMessage(channel=channel, thread_ts=thread, text=text, **({"blocks": blocks} if blocks else {}))
 
+        if aid in (feedback.APPROVE, feedback.REVISE, feedback.BAD) or aid.startswith(feedback.WHY):
+            owner, job_key = feedback.owner_and_job(value)
+            if owner != user:  # a verdict on a draft is the asker's to give
+                self.whisper(channel, thread, user, NOT_YOURS)
+                return
         if aid == feedback.APPROVE:
-            self.store.event(user, channel, thread, value, "approve")
-            learned = self.learn_from_approval(user, name, channel, thread)
+            self.store.event(user, channel, thread, job_key, "approve")
+            learned = self.learn_from_approval(user, name, channel, thread, job_key)
             replace(f":white_check_mark: Approved by {name}" + (". I saved what changed from my first draft." if learned else ""))
         elif aid == feedback.REVISE:
-            self.store.event(user, channel, thread, value, "revise")
+            self.store.event(user, channel, thread, job_key, "revise")
             self.follow(channel, thread)
             replace(f"{name} asked for changes")
             say(feedback.ASK_CHANGE)
         elif aid == feedback.BAD:
-            self.store.event(user, channel, thread, value, "not_right")
+            self.store.event(user, channel, thread, job_key, "not_right")
             self.follow(channel, thread)
             replace(f"{name} said this is not right")
             say(feedback.ASK_WHY, feedback.why_blocks(value))
         elif aid.startswith(feedback.WHY):
             label, instruction = feedback.REASONS[min(int(aid[len(feedback.WHY):] or 0), len(feedback.REASONS) - 1)]
-            self.store.event(user, channel, thread, value, "why", label)
+            self.store.event(user, channel, thread, job_key, "why", label)
             replace(f"{name}: {label}")
             self.on_mention({"user": user, "channel": channel, "thread_ts": thread,
                              "ts": str(action.get("action_ts") or message.get("ts")),
                              "team": (body.get("team") or {}).get("id", ""),
                              "text": f"(feedback on the last draft: {label}) {instruction}"})
         elif aid in (feedback.RULE_SAVE, feedback.RULE_SKIP):
-            try:
-                data = json.loads(value)
-            except ValueError:
+            # The button carries a number only. Whose rule it is, what it says and whether it is still
+            # a question all come from the store, so no press can name a person or a rule of its own.
+            rule = self.store.rule(int(value)) if value.isdigit() else None
+            if not rule or rule["status"] != "pending":
                 return
-            if data.get("u") != user:  # a rule about someone's writing is theirs to set
-                try:
-                    self.client.chat_postEphemeral(channel=channel, thread_ts=thread, user=user,
-                                                   text="Only the person this is about can answer that.")
-                except Exception:
-                    pass
+            if rule["user"] != user:  # a rule about someone's writing is theirs to set
+                self.whisper(channel, thread, user, "Only the person this is about can answer that.")
                 return
             if aid == feedback.RULE_SKIP:
-                replace("Not saved.", [feedback.note(f"Not saved: {data.get('r', '')}")])
+                self.store.set_rule(rule["id"], "declined")
+                replace("Not saved.", [feedback.note(f"Not saved: {rule['rule']}")])
                 return
-            folder = personas.ensure(self.home, user, name)
-            rule_id = self.store.add_rule(user, data.get("r", ""), channel, thread)
-            personas.write_rules(folder, self.store.rules(user))
-            personas.changelog(folder, f'{name} confirmed a rule: "{data.get("r", "")}"')
-            replace(f"Saved for {name}: {data.get('r', '')}", feedback.saved_blocks(name, data.get("r", ""), rule_id))
+            with self.lock:  # the files mirror the store: one writer at a time
+                self.store.set_rule(rule["id"], "active")
+                folder = personas.ensure(self.home, user, name)
+                personas.write_rules(folder, self.store.rules(user))
+                personas.changelog(folder, f'{name} confirmed a rule: "{rule["rule"]}"')
+            replace(f"Saved for {name}: {rule['rule']}", feedback.saved_blocks(name, rule["rule"], rule["id"]))
         elif aid == feedback.RULE_UNDO:
             rule = self.store.rule(int(value)) if value.isdigit() else None
-            if not rule or rule["user"] != user:
+            if not rule or rule["user"] != user or rule["status"] != "active":
                 return
-            self.store.set_rule(rule["id"], "undone")
-            folder = personas.ensure(self.home, user, name)
-            personas.write_rules(folder, self.store.rules(user))
-            personas.changelog(folder, f'Removed a rule at {name}\'s request: "{rule["rule"]}"')
+            with self.lock:
+                self.store.set_rule(rule["id"], "undone")
+                folder = personas.ensure(self.home, user, name)
+                personas.write_rules(folder, self.store.rules(user))
+                personas.changelog(folder, f'Removed a rule at {name}\'s request: "{rule["rule"]}"')
             replace("Removed.", [feedback.note(f"Removed: {rule['rule']}")])
 
-    def learn_from_approval(self, user: str, name: str, channel: str, thread: str) -> bool:
-        """When the approved draft differs from the first one, keep both and what the person said in
-        between, in their voice folder. An approval with no changes teaches nothing and saves nothing."""
+    def learn_from_approval(self, user: str, name: str, channel: str, thread: str, job_key: str) -> bool:
+        """When the approved draft is a reworked version of an earlier one, keep the first, the approved
+        one and what the person said in between, in their voice folder. It starts from the draft that
+        was approved (not the newest in the thread) and walks back only while the earlier drafts are
+        the same piece: a new topic in the same thread is not a correction. An approval with no
+        changes teaches nothing and saves nothing."""
         folder = jobs.persona_dir(self.home, user)
         if not folder:
             return False
-        by_platform: dict[str, list[dict]] = {}
-        for d in self.store.drafts(user, channel, thread):
-            by_platform.setdefault(d["platform"], []).append(d)
+        drafts = self.store.drafts(user, channel, thread)
         saved = False
-        for platform, rounds in by_platform.items():
-            first, final = rounds[0], rounds[-1]
+        for final in [d for d in drafts if d["job"] == job_key]:
+            chain = [final]
+            for d in reversed([d for d in drafts if d["platform"] == final["platform"] and d["id"] < final["id"]]):
+                if overlap(d["body"], final["body"]) < SAME_PIECE:
+                    break
+                chain.insert(0, d)
+            first = chain[0]
             if first["body"].strip() == final["body"].strip():
                 continue
-            said = [r["ask"] for r in rounds[1:] if r["ask"]]
-            personas.save_contrast(folder, platform, f"{channel}-{thread}", first["body"], final["body"], said)
-            personas.changelog(folder, f"Saved a first-draft-versus-approved pair for {platform} from a thread.")
+            said = [feedback.said(d["ask"]) for d in chain[1:] if d["ask"]]
+            personas.save_contrast(folder, final["platform"], f"{channel}-{thread}", first["body"], final["body"], said)
+            personas.changelog(folder, f"Saved a first-draft-versus-approved pair for {final['platform']} from a thread.")
             saved = True
         return saved
 
@@ -463,6 +549,9 @@ def main() -> None:
     for name in ("SLACK_BOT_TOKEN", "SLACK_APP_TOKEN"):
         if not os.environ.get(name):
             raise SystemExit(f"{name} is not set on this instance.")
+    problem = jobs.not_ready(jobs.HOME)
+    if problem:
+        raise SystemExit(problem)
     allowed = allowed_users()
     log.info("requests from: %s", "anyone" if allowed is None else f"{len(allowed)} people")
     app = App(token=os.environ["SLACK_BOT_TOKEN"])
@@ -493,6 +582,11 @@ def main() -> None:
         ack()
         bot.on_feedback(body)
 
+    port = os.environ.get("NEATCONTENT_MCP_PORT", "")
+    if port.isdigit():  # the same bot for Claude Code and other MCP clients; this machine only
+        server = mcp.serve(mcp.Api(bot), int(port))
+        threading.Thread(target=server.serve_forever, daemon=True, name="mcp").start()
+        log.info("MCP on http://127.0.0.1:%s/mcp", port)
     resumed = bot.resume()
     if resumed:
         log.info("picked up %d job(s) from before the restart", resumed)

@@ -1,2 +1,2 @@
 #!/bin/sh
-exec python3 "$(dirname "$0")/../library/lint.py" "$@"
+exec "${NEATCONTENT_PYTHON:-/usr/bin/python3}" "$(dirname "$0")/../library/lint.py" "$@"

@@ -1,7 +1,7 @@
 """The buttons under a draft and what each press does. Slack block shapes live here; the Bot calls in."""
 from __future__ import annotations
 
-import json
+import re
 
 APPROVE, REVISE, BAD = "neatcontent_fb_approve", "neatcontent_fb_revise", "neatcontent_fb_bad"
 WHY = "neatcontent_why_"
@@ -31,9 +31,26 @@ def note(text: str) -> dict:
     return {"type": "context", "elements": [{"type": "mrkdwn", "text": text[:2900]}]}
 
 
-def draft_buttons(job_key: str) -> list[dict]:
-    return [{"type": "actions", "elements": [button(APPROVE, "Approve", job_key, "primary"),
-                                             button(REVISE, "Revise", job_key), button(BAD, "Not right", job_key)]}]
+def draft_value(owner: str, job_key: str) -> str:
+    """What every button under a draft carries: whose draft it is, and which one."""
+    return f"{owner}|{job_key}"
+
+
+def owner_and_job(value: str) -> tuple[str, str]:
+    owner, _, job_key = str(value or "").partition("|")
+    return owner, job_key
+
+
+def said(ask: str) -> str:
+    """What the person said in a round, for the record. A button press is kept as its label: the
+    instruction we attach to it is ours, not theirs."""
+    pressed = re.match(r"\((picked [^)]*|feedback on the last draft: [^)]*)\)", ask or "")
+    return f"({pressed.group(1)})" if pressed else (ask or "")[:500]
+
+
+def draft_buttons(value: str) -> list[dict]:
+    return [{"type": "actions", "elements": [button(APPROVE, "Approve", value, "primary"),
+                                             button(REVISE, "Revise", value), button(BAD, "Not right", value)]}]
 
 
 def why_blocks(job_key: str) -> list[dict]:
@@ -41,8 +58,10 @@ def why_blocks(job_key: str) -> list[dict]:
             {"type": "actions", "elements": [button(f"{WHY}{i}", label, job_key) for i, (label, _) in enumerate(REASONS)]}]
 
 
-def remember_blocks(user: str, rule: str) -> list[dict]:
-    value = json.dumps({"u": user, "r": rule[:400]})
+def remember_blocks(rule_id: int, rule: str) -> list[dict]:
+    """The question about a rule waiting in the store. The buttons carry only its number: whose rule
+    it is and what it says are read from the store when someone presses."""
+    value = str(rule_id)
     return [{"type": "section", "text": {"type": "mrkdwn", "text": f"Remember this for next time?\n>{rule[:400]}"}},
             {"type": "actions", "elements": [button(RULE_SAVE, "Remember", value, "primary"), button(RULE_SKIP, "No", value)]}]
 

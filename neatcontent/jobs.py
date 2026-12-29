@@ -8,6 +8,7 @@ import json
 import logging
 import os
 import re
+import shutil
 import subprocess
 import threading
 import time
@@ -20,7 +21,10 @@ SKILL = Path(os.environ.get("NEATCONTENT_SKILL", str(ROOT / "skill" / "neat-cont
 PACK = Path(os.environ.get("NEATCONTENT_PACK", str(ROOT / "pack")))  # company facts, voice, platform rules
 HOOK = Path(os.environ.get("NEATCONTENT_HOOK", str(ROOT / "library" / "require_step.py")))
 BIN = Path(os.environ.get("NEATCONTENT_BIN", str(ROOT / "bin")))  # `step` and the other commands
-CLAUDE = os.environ.get("CLAUDE_CODE_BIN", "claude")
+LIBRARY = HOOK.parent  # step.py, lint.py, voice.py: what the commands in BIN run
+# The interpreter for the hook and the commands. It must live outside the home folder: the sandbox the
+# commands run in cannot read anything there.
+PYTHON = os.environ.get("NEATCONTENT_PYTHON", "/usr/bin/python3")
 TOOLS = "Read,Write,Edit,Glob,Grep,Bash"
 TIMEOUT = int(os.environ.get("NEATCONTENT_TIMEOUT_SECONDS", "600"))
 MAX_TURNS = os.environ.get("NEATCONTENT_MAX_TURNS", "60")
@@ -28,9 +32,10 @@ MODEL = os.environ.get("NEATCONTENT_MODEL", "")
 MAX_FILES = 10
 MAX_BYTES = 50 * 1024 * 1024
 KINDS = (".md", ".txt", ".png", ".pdf", ".mp4")  # what goes to Slack; working files stay in ./work/
-# Names that mark a secret. Claude's own sign-in (ANTHROPIC_*, CLAUDE_*) is the only exception.
-SECRET_NAME = re.compile(r"TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIAL|API_KEY|PRIVATE_KEY|DATABASE_URL|_DSN$|QAT_START_LINK")
-KEEP_NAME = re.compile(r"^(ANTHROPIC_|CLAUDE_)")
+# The only settings of ours a run inherits: what a program needs to start, the network proxy, and
+# Claude's own sign-in. Everything else stays with the bot, whatever it is called.
+KEEP_NAME = re.compile(r"^(HOME|USER|LOGNAME|SHELL|LANG|LC_\w+|TMPDIR|TERM|TZ|(HTTPS?|NO|ALL)_PROXY|(https?|no|all)_proxy|"
+                       r"SSL_CERT_(FILE|DIR)|NODE_EXTRA_CA_CERTS|ANTHROPIC_\w+|CLAUDE_\w+)$")
 
 MENTION = re.compile(r"<@[A-Z0-9]+>")
 
@@ -45,6 +50,7 @@ class Job:
     ts: str = ""  # the mention itself, for the finish reaction
     team: str = ""  # Slack team id, for streaming in channels
     quiet: bool = False  # a reply in a followed thread, without a mention: may not be for us
+    ref: str = ""  # set when the request came through MCP: the job id its caller polls
 
 
 @dataclass
@@ -136,21 +142,62 @@ def build_prompt(ask: str, run: int, context: str = "", quiet: bool = False, req
     )
 
 
-def settings(folder: Path) -> dict:
-    """What this one run may do: read (the file tools are confined to the folder and --add-dir),
-    write only inside the thread's folder, and run shell commands only through the step hook, sandboxed."""
+def claude_bin() -> str:
+    """Claude Code by its full path: the run's own PATH is too narrow to find it."""
+    return os.environ.get("CLAUDE_CODE_BIN") or shutil.which("claude") or "claude"
+
+
+def claude_version() -> str:
+    try:
+        out = subprocess.run([claude_bin(), "--version"], capture_output=True, text=True, timeout=30).stdout
+    except (OSError, subprocess.SubprocessError):
+        return ""
+    return (out.split() or [""])[0]
+
+
+def save_proof(home: Path, version: str, checks: dict) -> None:
+    """What scripts/check_sandbox.py found on this machine, for this version of Claude Code."""
+    Path(home).mkdir(parents=True, exist_ok=True)
+    (Path(home) / "sandbox-check.json").write_text(json.dumps({
+        "claude": version, "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+        "passed": bool(checks) and all(v is True for v in checks.values()), "checks": checks}, indent=1))
+
+
+def not_ready(home: Path, version: str | None = None) -> str | None:
+    """None when a real run has shown, on this machine and for this Claude Code version, that the
+    shell is boxed in. Otherwise what to do. The bot does not start without it."""
+    version = claude_version() if version is None else version
+    try:
+        proof = json.loads((Path(home) / "sandbox-check.json").read_text())
+    except (OSError, ValueError):
+        proof = {}
+    if version and proof.get("passed") is True and proof.get("claude") == version:
+        return None
+    return (f"The sandbox has not passed its check on this machine for Claude Code {version or '(not found)'}. "
+            "Run .venv/bin/python scripts/check_sandbox.py and start again.")
+
+
+def settings(folder: Path, home: Path = HOME, persona: Path | None = None) -> dict:
+    """What this one run may do. The file tools read the thread's folder, the pack and the asker's voice
+    (--restricted, --add-dir) and write only in the thread's folder. The shell runs only what the hook
+    lets through (voice, lint), in a sandbox that cannot be switched off, cannot read the home folder or
+    the bot's data (other threads, other voices) and cannot change the pack, the voice or the commands."""
+    fixed = [str(PACK), str(BIN), str(LIBRARY)] + ([str(persona)] if persona else [])
     return {
         "hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [
-            {"type": "command", "command": f"python3 {HOOK}"}]}]},
+            {"type": "command", "command": f"{PYTHON} {HOOK}"}]}]},
         "permissions": {"allow": ["Read", "Glob", "Grep", f"Edit(/{folder}/**)", f"Write(/{folder}/**)", "Bash"]},
-        "sandbox": {"enabled": True},
+        "sandbox": {"enabled": True, "allowUnsandboxedCommands": False, "failIfUnavailable": True,
+                    "filesystem": {"denyRead": sorted({str(Path.home()), str(home)}),
+                                   "allowRead": [str(folder)] + fixed, "denyWrite": fixed}},
     }
 
 
-def command(prompt: str, session: str | None, folder: Path, extra_dirs: tuple = ()) -> list[str]:
-    cmd = [CLAUDE, "-p", prompt, "--output-format", "json",
+def command(prompt: str, session: str | None, folder: Path, extra_dirs: tuple = (), home: Path = HOME) -> list[str]:
+    persona = extra_dirs[0] if extra_dirs else None
+    cmd = [claude_bin(), "-p", prompt, "--output-format", "json",
            "--restricted", "--tools", TOOLS, "--strict-mcp-config", "--permission-mode", "dontAsk",
-           "--max-turns", MAX_TURNS, "--settings", json.dumps(settings(folder))]
+           "--max-turns", MAX_TURNS, "--settings", json.dumps(settings(folder, home, persona))]
     if SKILL.exists():
         cmd += ["--append-system-prompt", SKILL.read_text()]
     if MODEL:
@@ -162,12 +209,12 @@ def command(prompt: str, session: str | None, folder: Path, extra_dirs: tuple = 
 
 
 def agent_env(job: Job, ask: str, progress: Path | None, persona: Path | None = None) -> dict:
-    """The environment Claude runs in: ours, minus anything that looks like a secret."""
-    env = {k: v for k, v in os.environ.items() if KEEP_NAME.match(k) or not SECRET_NAME.search(k)}
+    """The environment Claude runs in: a short list of our settings, never the rest."""
+    env = {k: v for k, v in os.environ.items() if KEEP_NAME.match(k)}
     env.update(NEATCONTENT_CHANNEL=job.channel, NEATCONTENT_THREAD=job.thread, NEATCONTENT_USER=job.user,
-               NEATCONTENT_ASK=ask[:500], PATH=str(BIN) + os.pathsep + env.get("PATH", ""))
+               NEATCONTENT_ASK=ask[:500], NEATCONTENT_PYTHON=PYTHON,
+               PATH=os.pathsep.join([str(BIN), "/usr/bin", "/bin"]))
     env["NEATCONTENT_PACK"] = str(PACK)
-    env.pop("NEATCONTENT_PERSONA", None)
     if persona:
         env["NEATCONTENT_PERSONA"] = str(persona)
     if progress:
@@ -175,18 +222,35 @@ def agent_env(job: Job, ask: str, progress: Path | None, persona: Path | None = 
     return env
 
 
+def ours(path: Path, folder: Path) -> bool:
+    """A real file inside the folder: not a link, and not reached through one. A run can leave a link
+    behind; following it would post or learn from a file that was never part of the thread."""
+    try:
+        return not path.is_symlink() and path.is_file() and path.resolve().is_relative_to(folder.resolve())
+    except OSError:
+        return False
+
+
+def plain_dir(path: Path) -> Path:
+    """A real folder at this path, even if a link or a file was left in its place."""
+    if path.is_symlink() or (path.exists() and not path.is_dir()):
+        path.unlink()
+    path.mkdir(parents=True, exist_ok=True)
+    return path
+
+
 def drafts_since(work: Path, since: float) -> dict:
     """The drafts this run wrote or changed, by platform (the file's name)."""
     out = {}
     for path in sorted(work.glob("*.md")):
-        if path.stat().st_mtime >= since - 1 and path.stat().st_size <= 200_000:
+        if ours(path, work) and path.stat().st_mtime >= since - 1 and path.stat().st_size <= 200_000:
             out[path.stem.lower()] = path.read_text()
     return out
 
 
 def collect(folder: Path) -> list[Path]:
     files = sorted(p for p in folder.rglob("*")
-                   if p.is_file() and p.suffix.lower() in KINDS and p.stat().st_size <= MAX_BYTES)
+                   if ours(p, folder) and p.suffix.lower() in KINDS and p.stat().st_size <= MAX_BYTES)
     return files[:MAX_FILES]
 
 
@@ -199,7 +263,9 @@ def run_job(job: Job, home: Path = HOME, runner=subprocess.run, context: str = "
             progress: Path | None = None) -> Result:
     home.mkdir(parents=True, exist_ok=True)
     folder = thread_dir(job, home)
-    (folder / "work").mkdir(parents=True, exist_ok=True)
+    folder.mkdir(parents=True, exist_ok=True)
+    plain_dir(folder / "work")
+    plain_dir(folder / "out")
     run = next_run(folder)
     out = folder / "out" / str(run)
     out.mkdir(parents=True)
@@ -215,7 +281,7 @@ def run_job(job: Job, home: Path = HOME, runner=subprocess.run, context: str = "
             return result
         persona = persona_dir(home, job.user)
         prompt = build_prompt(ask, run, context, job.quiet, job.user_name, job.user, persona)
-        proc = runner(command(prompt, session, folder, (persona,) if persona else ()), cwd=folder,
+        proc = runner(command(prompt, session, folder, (persona,) if persona else (), home), cwd=folder,
                       capture_output=True, text=True, timeout=TIMEOUT, stdin=subprocess.DEVNULL,
                       env=agent_env(job, ask, progress, persona))
         data = parse(proc.stdout)

@@ -24,13 +24,41 @@ class BlindTestTests(unittest.TestCase):
 
     def test_sheet_hides_the_arms_and_the_key_maps_them_back(self):
         sheet, key = blindtest.sheet(ITEMS, seed=7)
-        for word in ("plain", "pasted", "engine", "real post"):
-            self.assertNotIn(word + " 1", sheet.replace("Plain 1.", "").replace("pasted 1", "").replace("engine 1", ""))
-        self.assertNotIn("Arm", sheet)
+        labels, in_draft = [], False
+        for line in sheet.splitlines():  # everything the judge reads around the drafts themselves
+            if line.startswith("```"):
+                in_draft = not in_draft
+            elif not in_draft:
+                labels.append(line.lower())
+        for word in ("plain", "pasted", "engine", "arm", "real"):
+            self.assertFalse([l for l in labels if word in l.split() or word + ":" in l], word)
+        for n, item in enumerate(ITEMS, 1):  # each letter shows the draft the key says it shows
+            for letter, arm in key[str(n)].items():
+                self.assertIn(f"**{letter}**\n\n```\n{item[arm]}\n```", sheet)
+            self.assertNotIn(item["real"], sheet)  # the person's own post is never on the sheet
         self.assertEqual(sorted(key["1"].values()), ["engine", "pasted", "plain"])
         orders = {tuple(key[str(n)][k] for k in "ABC") for n in range(1, 5)}
         self.assertGreater(len(orders), 1)  # the order changes from brief to brief
         self.assertEqual(blindtest.sheet(ITEMS, seed=7)[1], key)  # and is repeatable
+
+    def test_the_writer_never_sees_a_name_made_from_the_real_post(self):
+        """The thread's name becomes a folder the writer works in. A LinkedIn post's id is its opening
+        words, so the name must not carry the id."""
+        from unittest import mock
+        from neatcontent import jobs
+        seen = []
+
+        def run_job(job, home):
+            seen.append(job)
+            return jobs.Result(ok=True, reply="```\na post\n```")
+
+        item = {"id": "linkedin-evals-are-the-new-unit-tests-here-is-why", "platform": "linkedin",
+                "real": "Evals are the new unit tests. Here is why."}
+        with mock.patch.object(blindtest, "ask_model", return_value="a brief"), mock.patch.object(jobs, "run_job", run_job), \
+                tempfile.TemporaryDirectory() as tmp:
+            blindtest.one(item, "U7", "Ajay", Path(tmp), Path(tmp), "sonnet", "20261229-101010", 3)
+        self.assertEqual(seen[0].thread, "20261229-101010-3")
+        self.assertNotIn("evals", jobs.thread_dir(seen[0], Path("/h")).name.lower())
 
     def test_picks_are_scored_per_arm(self):
         _, key = blindtest.sheet(ITEMS, seed=7)

@@ -125,7 +125,7 @@ def strip_fence(text: str) -> str:
     return (block.group(1) if block else text).strip()
 
 
-def one(item: dict, user: str, name: str, folder: Path, home: Path, model: str, stamp: str) -> dict:
+def one(item: dict, user: str, name: str, folder: Path, home: Path, model: str, stamp: str, number: int) -> dict:
     from neatcontent import jobs
     kind = NAMES[item["platform"]]
     item["brief"] = ask_model(
@@ -137,7 +137,9 @@ def one(item: dict, user: str, name: str, folder: Path, home: Path, model: str, 
     item["plain"] = strip_fence(ask_model(base, model))
     pasted = "\n\n---\n\n".join(newest(folder, item["platform"], 5))
     item["pasted"] = strip_fence(ask_model(base + f"\n\nHere are five of his recent posts, for his voice:\n\n{pasted}", model))
-    job = jobs.Job(channel="BLIND", thread=f"{stamp}-{item['id']}", user=user, user_name=name,
+    # The thread's name becomes the folder the writer works in, so it is a plain number: a post's id
+    # can hold its opening words.
+    job = jobs.Job(channel="BLIND", thread=f"{stamp}-{number}", user=user, user_name=name,
                    text=f"{kind}. write one final version, no options.\n{item['brief']}")
     result = jobs.run_job(job, home)
     item["engine"] = post_text(result.drafts, item["platform"], result.reply)
@@ -159,7 +161,8 @@ def make(user: str, n: int, out: Path | None, model: str, workers: int) -> Path:
             items.append({"id": f"{platform}-{s['id']}", "platform": platform, "real": s["text"], "url": s.get("url", "")})
     os.environ["NEATCONTENT_MODEL"] = model
     with ThreadPoolExecutor(workers) as pool:
-        items = list(pool.map(lambda i: one(i, user, name, folder, home, model, stamp), items))
+        items = list(pool.map(lambda pair: one(pair[1], user, name, folder, home, model, stamp, pair[0]),
+                              enumerate(items, 1)))
     text, key = sheet(items, seed=int(stamp[-6:]))
     (out / "sheet.md").write_text(text)
     (out / "key.json").write_text(json.dumps(key, indent=1))
