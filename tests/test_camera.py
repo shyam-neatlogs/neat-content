@@ -131,7 +131,7 @@ class CameraTests(Base):
         job = lambda t: jobs.Job(channel="C9", thread="9.9", user="U1", text=t)
         for yes in ("record how alerts work", "take a screenshot of incidents", "can you screen record the traces page", "make a recording of the new experiment page", "Record a video of how detections work"):
             self.assertTrue(camera.wanted(self.home, job(yes)), yes)
-        for no in ("make a 30 second film about alerts", "write a post about our record week", "record alerts and make a launch reel from it", "write an X post", "how do alerts work?"):
+        for no in ("make a 30 second film about alerts", "write a post about our record week", "record alerts and make a launch reel from it", "make a 20 second walkthrough of alerts, record the real screens", "write an X post", "how do alerts work?"):
             self.assertFalse(camera.wanted(self.home, job(no)), no)
         with mock.patch.dict(os.environ, {"NEATCONTENT_CAMERA_URL": ""}):
             self.assertFalse(camera.wanted(self.home, job("record how alerts work")))

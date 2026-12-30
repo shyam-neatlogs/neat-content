@@ -186,7 +186,16 @@ class CrewTests(Base):
             self.assertNotIn(bad, got)
         self.assertEqual(crew.scout(job, self.home, "", None, mock.Mock(side_effect=AssertionError("it looks once a thread"))), got)  # and what it found stays until the film is planned
         self.assertFalse(crew.wanted(self.home, "make a video please"))
+        self.assertFalse(crew.wanted(self.home, "make a walkthrough please"))
         self.assertFalse(crew.wanted(self.home, "write a post about alerts"))
+
+    def test_a_walkthrough_is_a_film_and_a_blog_tutorial_is_not(self):
+        for yes in ("make a 20 second walkthrough of how to create an alert in neatlogs. real screens only, my voice in the background, no avatars",
+                    "can you create a quick demo of incidents from this thread", "I want a tutorial on traces", "make a trailer for alerts", "a reel about wifi"):
+            self.assertTrue(jobs.FILM_ASK.search(yes), yes)
+            self.assertTrue(crew.wanted(self.home, yes), yes)
+        for no in ("write a blog tutorial about traces, make it short", "make an X thread for the demo", "how did the demo go?", "make a post about our demo", "write a demo script"):
+            self.assertFalse(jobs.FILM_ASK.search(no), no)
 
     def test_open_questions_come_as_one_card_and_one_press(self):
         def runner(cmd, cwd, **kw):

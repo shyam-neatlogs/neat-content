@@ -69,6 +69,10 @@ you decide. For a plain wish you do not need them.
 - Only teammates on the list may be in a film as themselves. Set `person` to their key: they are drawn from their own
   profile photo and speak with their own voice. Leave `looks` out. Everybody else is invented and never looks like, or is named
   after, a real person.
+- Put a teammate in only when the request or the thread names them, or asks for the whole team. The person who asked is the one exception. Any other
+  part goes to somebody invented.
+- How they appear is their choice. "As avatars", or nothing said: drawn. "My voice in the background", "voice only", "no avatars": they are in `cast` with their
+  `person` key, they speak every line, and nobody is ever drawn: a film led by screens, `"presentation": "screens"`.
 - `role` is shown once under their name when they first talk. Give it only when the thread says it.
 - The prompt lists who that is today, what they look like, and which voices there are. The person who asked gets the main part when they are on
   the list. Different characters get different voices. Nobody but the person themself speaks with a teammate's voice.
@@ -116,6 +120,8 @@ you decide. For a plain wish you do not need them.
 - `kind`: `talk` (we see the speaker's whole mouth; they look at the other person, not at us), `action` (something moves; a `line` may play over it), `screen`, `card`, `end`.
 - `score` on a card: `{"before": "0 of 10", "after": "6 of 10", "before_label": "Before", "after_label": "After the fix"}`. Real numbers only.
 - `16:9` for LinkedIn, YouTube, X and the site, `9:16` for reels and shorts.
+- You cannot start a recording, and neither can a button: never offer one as a choice. When the one screen you need is missing, tell them to write
+  `record` and what to show in this thread, or to attach it.
 - `needs`: only what you cannot plan without. Most plans need nothing. Never ask what the thread already answers.
 
 ## A film led by screens

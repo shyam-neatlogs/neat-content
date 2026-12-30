@@ -34,7 +34,11 @@ TIMEOUT = int(os.environ.get("NEATCONTENT_TIMEOUT_SECONDS", "600"))
 MAX_TURNS = os.environ.get("NEATCONTENT_MAX_TURNS", "60")
 MODEL = os.environ.get("NEATCONTENT_MODEL", "")
 FILM_MODEL = os.environ.get("NEATCONTENT_FILM_MODEL", "opus")  # a film plan is worth the better writer
-FILM_ASK = re.compile(r"\b(?:film|video|reel|movie|storyboard)s?\b", re.I)
+_FILM, _SHOWN = r"\b(?:film|video|reel|movie|storyboard)s?\b", r"(?:walk-?through|tutorial|explainer|screen ?cast|trailer|teaser|demo)s?"
+# "make a walkthrough of alerts" is a film too, unless it is something to read: "write a blog tutorial"
+FILM_ASK = re.compile(_FILM + r"|^(?!.*\b(?:posts?|blogs?|articles?|tweets?|newsletters?|(?:x|twitter|a) threads?|scripts?)\b)"
+                      r".*?\b(?:make|create|record|cut|produce|build|want|need)\b.{0,60}?\b" + _SHOWN + r"\b", re.I | re.S)
+FILM_WORD = re.compile(_FILM + r"|\b" + _SHOWN + r"\b", re.I)
 MAX_FILES = 10
 MAX_BYTES = 50 * 1024 * 1024
 KINDS = (".md", ".txt", ".png", ".pdf", ".mp4")  # what goes to Slack; working files stay in ./work/

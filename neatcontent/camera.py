@@ -28,7 +28,7 @@ STEP = "Camera: record the real product"
 TURNS, LIMIT, MOST = 7, 420, 2  # looks at a take, seconds for a take, takes for one film
 ASKS = re.compile(r"\b(?:re-?record|screen[- ]?record|record|capture|screen ?cast|screen ?shot|screen ?grab)\b(?! (?:label|deal|store))|"
                   r"\b(?:make|take|get|give|send|need|want|do)\b.{0,24}\b(?:recording|clip|screen ?cast|screen ?shot)s?\b", re.I)
-MAKES = re.compile(r"\b(?:make|create|build|cut|edit|turn|produce|plan|need|want)\b.{0,60}\b(?:film|video|reel|movie|short|trailer|teaser)\b", re.I | re.S)
+MAKES = re.compile(r"\b(?:make|create|build|cut|edit|turn|produce|plan|need|want)\b.{0,60}\b(?:film|video|reel|movie|short|trailer|teaser|walk-?through|tutorial|explainer)\b", re.I | re.S)
 STILL = re.compile(r"\bscreen ?(?:shot|grab)s?\b|\bpicture of\b", re.I)
 SIGNED_OUT = "The Camera is signed out of dev, so I can't record right now. Shyam needs to sign it in again; it takes a minute. Then ask me again."
 AWAY = "I couldn't reach the Camera just now, so nothing was recorded. Try again in a few minutes."

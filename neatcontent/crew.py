@@ -185,7 +185,7 @@ SCOUT = "Scout: find the facts and the real screens"
 
 def wanted(folder: Path, ask: str) -> bool:
     """The first film of a thread, with something to look for in it."""
-    left = [w for w in re.findall(r"[a-z]{3,}", jobs.FILM_ASK.sub("", ask.lower())) if w not in ("make", "create", "want", "need", "about", "the", "for", "and", "please", "launch", "second", "seconds", "with", "our")]
+    left = [w for w in re.findall(r"[a-z]{3,}", jobs.FILM_WORD.sub("", ask.lower())) if w not in ("make", "create", "want", "need", "about", "the", "for", "and", "please", "launch", "second", "seconds", "with", "our")]
     return bool(jobs.FILM_ASK.search(ask) or (folder / jobs.ASKED).exists()) and bool(left) and not (folder / "scout.json").exists() and not any((folder / "out").glob("*/film.json"))
 
 
