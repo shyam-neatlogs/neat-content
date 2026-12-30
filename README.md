@@ -1,17 +1,85 @@
-# neat-content bot
+# Neat Content
 
-A Slack bot that writes posts, threads, blogs and scripts in the voice of the person who asked.
-Built the same way as designbot: a Slack Socket Mode listener that runs headless Claude Code once per request.
+**Turn a product update into a post or a short film in Slack.** An engineer can share the facts once, ask for a draft in their own voice and revise it in the same thread. The author decides what to publish.
 
-**Picking this up? Start with [HANDOVER.md](HANDOVER.md):** current status, every component, what is left and how to do it.
+Built by **Shyam Balanagu and Abhinav Pangaria** for the December 2026 neatlogs hackathon.
+
+[Watch the hosted teaser on X](https://x.com/BalanaguShyam/status/2138214853680693755) · [Watch Inside neatlogs on X](https://x.com/BalanaguShyam/status/2138248537033109851) · [See the alternate ending on Drive](https://drive.google.com/file/d/17SkbVJPcQS-KPjolP_1RQfAakgz1qkwf/view?usp=drivesdk) (neatlogs accounts)
+
+## Try the hosted pilot
+
+Approved teammates can DM **Neat Content** in Slack or mention the app in a channel it has joined. For a first test, use a public fact about your own work.
+
+> Write an X post about the Slack bot we built. We asked it to make a teaser about itself. Keep it under 280 characters.
+
+Reply in the thread with “Start with the joke and cut the last sentence.” Check the facts, edit the draft and publish it yourself. A personal writing profile belongs to the Slack requester. The company voice is the fallback when no profile is available.
+
+**Access is restricted.** If the bot declines your request, ask a pilot maintainer for access. The [team guide](TEAM-PILOT.md) also covers optional features that depend on deployment settings.
+
+## What we measured
+
+### One Slack thread reached publication
+
+In the [hosted pilot thread](https://neatlogs.slack.com/archives/C0D0M6YHDKP/p1798623617588229) (private), Abhinav requested a ten-second teaser, approved the plan, then asked for launch copy. Shyam joined the same thread and asked for his version. The wording matches the [published teaser post](https://x.com/BalanaguShyam/status/2138214853680693755).
+
+| Step | Elapsed time from Slack timestamps |
+| --- | ---: |
+| Plan approval to uploaded teaser | 4 min 26 s |
+| Request to first X draft | 12.9 s |
+| Tone change to revised draft | 11.4 s |
+| Shyam’s request to personalized draft | 12.8 s |
+
+Both requesters were builders. This single run included a visual retry and a fallback to a still for one shot. These timings exclude human review and describe that run only.
+
+### Writing quality across 16 matched briefs
+
+We ran the same model on seven X briefs and nine LinkedIn briefs for one author. We checked all 48 drafts against the same [writing rules](pack/lint.json).
+
+| Method | Total rule flags | Median draft length |
+| --- | ---: | ---: |
+| Plain Claude | 22 | 132 words |
+| Claude with five writing examples | 14 | 102 words |
+| Neat Content | 5 | 54 words |
+
+Neat Content produced **77% fewer flags than plain Claude** and **64% fewer than the five-example baseline**. The author's held-out posts had a median length of 40 words. Rule flags count automated warnings and errors. Human preference and editing time remain unmeasured.
+
+The December 29 comparison used 15 distinct source texts across 16 briefs. See the [comparison script](scripts/blindtest.py) and [checker](library/lint.py). The source posts, profiles and individual evaluations stay outside Git.
+
+## How it works
+
+```mermaid
+flowchart TD
+    A[Slack DM or mention] --> B[Hosted listener and access check]
+    B --> C[Thread context and requester profile]
+    C --> D[Draft and check writing rules]
+    D --> E[Review and revise in Slack]
+    E --> F[Author publishes manually]
+    C --> G[Research and script]
+    G --> H[Human approves film plan]
+    H --> I[Render and review shots]
+    I --> J[Deliver film in Slack]
+    K[Prepared launch thread] --> L[Local worker and approved clips]
+    L --> M[Assemble selected ending and verify file]
+    M --> J
+```
+
+The [Slack app](neatcontent/app.py) routes requests to the [writing worker](neatcontent/jobs.py) or [film workflow](TEAM.md). The film workflow can reuse completed shots, review the result and retry a problem shot. A [screen-led walkthrough](FILM-PILOT.md) is another supported format.
+
+**Inside neatlogs used a separate local renderer.** In the [prepared project thread](https://neatlogs.slack.com/archives/C0D0M6YHDKP/p1798623823774689) (private), one approved brief selected pre-produced footage. The worker assembled and uploaded the original in 111 seconds. A follow-up selected the prepared Water Break ending and delivered the revision in 117 seconds. Both figures include upload and exclude the original production of the footage.
+
+The [local worker](neatcontent/prepared_slack.py) reads one thread. The [renderer](neatcontent/prepared.py) combines the clips, audio and captions and checks both media streams before upload. Running it requires the private media described in the [prepared film guide](PREPARED-FILM.md). A GitHub push leaves the hosted deployment unchanged.
+
+## Development
+
+See the [engineering handover](HANDOVER.md) for the December 29 implementation notes and the [local pilot guide](LOCAL-PILOT.md) for testing without a Slack listener. Use a different Slack app for local development if the hosted listener is active.
 
 ## Run it on a laptop
 
 1. Create the Slack app from `slack-app-manifest.yaml` (the steps are at the top of that file).
-2. Save the tokens in a private file:
+2. Create the private settings file once. If it already exists, keep it and edit it in place.
 
        mkdir -p ~/.config/secrets/neat-content && chmod 700 ~/.config/secrets/neat-content
-       printf 'SLACK_BOT_TOKEN=\nSLACK_APP_TOKEN=\nNEATCONTENT_ALLOWED_USERS=\n' > ~/.config/secrets/neat-content/slack.env
+       test -e ~/.config/secrets/neat-content/slack.env || printf 'SLACK_BOT_TOKEN=\nSLACK_APP_TOKEN=\nNEATCONTENT_ALLOWED_USERS=\n' > ~/.config/secrets/neat-content/slack.env
        chmod 600 ~/.config/secrets/neat-content/slack.env
 
    Open the file in an editor and fill in the three values. `NEATCONTENT_ALLOWED_USERS` is a comma-separated
@@ -24,7 +92,7 @@ State (threads, sessions, personas, logs) lives in `~/neat-content/data`.
 
 ## What a run may do
 
-Each request runs `claude -p` in the thread's own folder. Three layers keep it there:
+The writing worker runs `claude -p` in the thread's own folder. Three layers keep it there:
 
 - **File tools** (Read, Write, Edit, Glob, Grep): `--restricted` confines them to the thread's folder, the
   pack and the asker's voice folder. They write only in the thread's folder. No connectors, plugins or skills.
@@ -61,7 +129,7 @@ and valid for 30 days. The draft also arrives in their Slack DM.
 
 The bot runs on one small always-on Linux machine, signed in with a Claude account. The code is baked into a
 private image under `/opt/neatcontent`, owned by root; the home folder is the disk and holds the bot's data
-(`~/neatcontent`). The machine can reach Slack and Claude and nothing else, and has no public ports.
+(`~/neatcontent`). The machine has no public ports. The [deployment helper](agent37.py) lists the allowed outbound hosts for Slack, Claude, media and profile services.
 
     export AGENT37_KEY_FILE=<private file with the workspace key>
     python3 -IB context.py                 # packs the files git tracks; prints the sha256
