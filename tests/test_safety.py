@@ -167,7 +167,8 @@ class NothingLostTests(Base):
                 raise RuntimeError("slack is down")
 
         bot = app.Bot(Slack(), self.home, fake_claude())
-        bot.busy = True  # someone is ahead, so the bot wants to say "Queued"
+        bot.queue.size = 1
+        bot.queue.running.append(jobs.Job(channel="C9", thread="9.9", user="U9", text="x"))  # someone is ahead, so the bot wants to say "Queued"
         bot.on_mention(dict(EVENT))
         self.assertEqual(bot.queue.qsize(), 1)
         self.assertEqual(len(list(bot.pending_dir().glob("*.json"))), 1)

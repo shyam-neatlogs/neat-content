@@ -4,6 +4,7 @@ import subprocess
 import time
 import sys
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 
@@ -136,7 +137,8 @@ class BotTests(unittest.TestCase):
     def test_second_mention_while_busy_is_queued(self):
         slack = FakeSlack()
         bot = app.Bot(slack, self.home, fake_claude())
-        bot.busy = True
+        bot.queue.size = 1
+        bot.queue.running.append(jobs.Job(channel="C9", thread="9.9", user="U9", text="x"))
         bot.on_mention(dict(EVENT))
         bot.on_mention({**EVENT, "ts": "101.1"})
         posts = [c[1]["text"] for c in slack.calls if c[0] == "post"]
@@ -440,6 +442,7 @@ class WaitingTests(unittest.TestCase):
         os.environ["NEATCONTENT_ALLOWED_USERS"] = ""
         self.slack = FakeSlack()
         self.bot = app.Bot(self.slack, self.home, fake_claude(png=False))
+        self.bot.queue.size = 1  # a full house, unless a test says otherwise
 
     def tearDown(self):
         self.tmp.cleanup()
@@ -458,6 +461,50 @@ class WaitingTests(unittest.TestCase):
         self.bot.work_one()
         self.assertEqual(self.statuses("200.1")[-1], "")
         self.assertFalse(self.bot.active)
+
+    def test_different_threads_run_side_by_side_and_one_thread_keeps_its_order(self):
+        inside, both, order, lock = [], threading.Barrier(2, timeout=10), [], threading.Lock()
+
+        def runner(cmd, cwd, **kw):
+            thread = Path(cwd).name
+            with lock:
+                self.assertNotIn(thread, inside)  # never two in one thread
+                inside.append(thread)
+                order.append(thread)
+                first = order.count(thread) == 1
+            if first:
+                both.wait()  # passes only when both threads are being worked on at the same moment
+            with lock:
+                inside.remove(thread)
+            return subprocess.CompletedProcess(cmd, 0, stdout=json.dumps({"result": "ok", "session_id": "s", "is_error": False}), stderr="")
+
+        self.bot.runner, self.bot.queue.size = runner, 4
+        for thread, ts in (("100.1", "100.1"), ("100.1", "100.2"), ("200.1", "200.1"), ("200.1", "200.2")):
+            self.bot.on_mention({**EVENT, "ts": ts, "thread_ts": thread})
+        self.assertEqual(self.statuses("100.1"), ["is thinking…", "is finishing an earlier message first…"])
+        self.assertFalse([c for c in self.slack.calls if c[0] == "post"])  # there is room: nobody is told to wait in line
+        for _ in range(4):
+            threading.Thread(target=self.bot.worker, daemon=True).start()
+        end = time.time() + 20
+        while self.bot.queue.unfinished_tasks and time.time() < end:
+            time.sleep(0.02)
+        self.assertEqual(self.bot.queue.unfinished_tasks, 0)
+        self.assertEqual(sorted(order), ["C1-100.1"] * 2 + ["C1-200.1"] * 2)
+        self.assertFalse(self.bot.queue.running)
+
+    def test_learning_a_voice_waits_for_that_persons_other_requests(self):
+        from neatcontent import line
+        job = lambda thread, user, kind="": jobs.Job(channel="C1", thread=thread, user=user, text="x", kind=kind)
+        q = line.Line(4)
+        for j in (job("1", "U1"), job("2", "U1", "learn"), job("3", "U1"), job("4", "U2")):
+            q.put(j)
+        a, b = q.take(), q.take()
+        self.assertEqual((a.thread, b.thread), ("1", "4"))  # 2 waits for 1, and 3 may not overtake 2
+        q.done(a)
+        c = q.take()
+        self.assertEqual(c.thread, "2")
+        q.done(c)
+        self.assertEqual(q.take().thread, "3")
 
     def test_a_refresh_keeps_it_alive_and_never_brings_it_back(self):
         self.bot.on_mention(dict(EVENT))
@@ -480,7 +527,7 @@ class WaitingTests(unittest.TestCase):
 
     def test_status_lines_fit_slack(self):
         from neatcontent import slackui
-        for line in [*slackui.LOADING, "is finishing another request, yours is next…", "has 99 requests to finish before yours…"]:
+        for line in [*slackui.LOADING, "is finishing an earlier message first…", "is finishing another request, yours is next…", "has 99 requests to finish before yours…"]:
             self.assertLessEqual(len(line), 50)
 
 

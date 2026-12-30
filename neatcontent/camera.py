@@ -15,6 +15,7 @@ import json
 import logging
 import os
 import re
+import threading
 import time
 import urllib.parse
 import urllib.request
@@ -33,6 +34,9 @@ MAKES = re.compile(r"\b(?:make|create|build|cut|edit|turn|produce|plan|need|want
 STILL = re.compile(r"\bscreen ?(?:shot|grab)s?\b|\bpicture of\b", re.I)
 SIGNED_OUT = "The Camera is signed out of dev, so I can't record right now. Shyam needs to sign it in again; it takes a minute. Then ask me again."
 AWAY = "I couldn't reach the Camera just now, so nothing was recorded. Try again in a few minutes."
+
+
+ONE = threading.Lock()  # the camera machine holds one take at a time, and several requests run side by side
 
 
 class Trouble(Exception):
@@ -119,6 +123,17 @@ def told(did: list[dict], doc: dict, folder: Path, turn: int) -> str:
 
 
 def take(bot, job: jobs.Job, goal: str, folder: Path, kind: str, context: str = "", note=lambda text: None) -> dict | None:
+    """One recording, when the Camera is free. The time limit of a take starts when it is our turn."""
+    if not ONE.acquire(blocking=False):
+        note("Wait for the Camera to finish another recording")
+        ONE.acquire()
+    try:
+        return film(bot, job, goal, folder, kind, context, note)
+    finally:
+        ONE.release()
+
+
+def film(bot, job: jobs.Job, goal: str, folder: Path, kind: str, context: str, note) -> dict | None:
     """One recording. kind: "show" (for people), "full" (for a film) or "still". None: the agent says this is not for the Camera."""
     line, did, doc, take_, began, prompt = Line(), [], {}, "", time.time(), ""
     folder = jobs.plain_dir(folder)

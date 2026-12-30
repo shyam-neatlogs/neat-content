@@ -134,7 +134,7 @@ class ContentTests(unittest.TestCase):
         with mock.patch.object(slackui, "ThreadUI", side_effect=RuntimeError("boom")):
             result = bot.work_one()  # must not raise: the worker thread would die silently
         self.assertFalse(result.ok)
-        self.assertFalse(bot.busy)
+        self.assertFalse(bot.queue.running)
         self.assertEqual(list(bot.pending_dir().glob("*.json")), [])
         self.assertIn("Something broke", [c[1]["text"] for c in slack.calls if c[0] == "post"][-1])
 

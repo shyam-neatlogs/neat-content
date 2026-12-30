@@ -21,6 +21,7 @@ import urllib.request
 from pathlib import Path
 
 from . import briefs, camera, choices, crew, edit, engine, feedback, film, jobs, learn, mcp, personas, progress, slackui, suggestions, taste
+from .line import Line
 from .store import Store
 
 log = logging.getLogger("neatcontent")
@@ -81,8 +82,7 @@ class Bot:
         self.home = home
         self.runner = runner
         self.token = token
-        self.queue: queue.Queue[jobs.Job] = queue.Queue()
-        self.busy = False
+        self.queue = Line()  # several at the same time, one after the other within a thread
         self.films: queue.Queue[jobs.Job] = queue.Queue()  # films take minutes: they wait in a line of their own
         self.filming = None  # the film job being worked on
         self.names: dict[str, str] = {}
@@ -92,7 +92,6 @@ class Bot:
         if engine.enabled():
             engine.init(self.store)
         self.active: dict[str, jobs.Job] = {}  # requests somebody is waiting on: queued or being worked on
-        self.current = None  # the one being worked on
         self.showing = threading.RLock()  # a refresh must never bring back a status that was just cleared
         self.lock = threading.Lock()  # files more than one thread rewrites: following.json, a person's rules
         self.opener = urllib.request.build_opener(SlackOnly)
@@ -108,17 +107,13 @@ class Bot:
             if self.key(job) not in self.active:
                 return  # finished in the meantime
             ui = slackui.ThreadUI(self.client, job, self.team or job.team)
-            if job is self.current:
+            ahead, own = (0, False) if self.queue.is_running(job) else self.queue.ahead(job)
+            if not ahead:
                 ui.status()
                 return
-            with self.queue.mutex:
-                before = next((i for i, j in enumerate(self.queue.queue) if j is job), 0)
-            ahead = before + (1 if self.busy else 0)
-            if ahead:
-                text = "is finishing another request, yours is next…" if ahead == 1 else f"has {ahead} requests to finish before yours…"
-                ui.status(text, [text])
-            else:
-                ui.status()
+            text = ("is finishing an earlier message first…" if own else "is finishing another request, yours is next…" if ahead == 1
+                    else f"has {ahead} requests to finish before yours…")
+            ui.status(text, [text])
 
     def show_all(self) -> None:
         for job in list(self.active.values()):
@@ -206,7 +201,7 @@ class Bot:
 
     def enqueue(self, job):
         """Queue a validated request without interpreting embedded material as commands."""
-        ahead = self.queue.qsize() + (1 if self.busy else 0)
+        ahead, _ = self.queue.ahead()
         channel, thread, quiet = job.channel, job.thread, job.quiet
         self.remember(job)  # first: the request is kept whatever Slack does next
         self.active[self.key(job)] = job
@@ -354,8 +349,7 @@ class Bot:
 
     # ---- jobs -----------------------------------------------------------------------
     def work_one(self) -> jobs.Result:
-        job = self.queue.get()
-        self.busy, self.current = True, job
+        job = self.queue.take()
         started = time.monotonic()
         done = threading.Event()
         result = None
@@ -466,8 +460,7 @@ class Bot:
                 except Exception:
                     log.exception("could not record the job's end")
             self.forget(job)
-            self.busy, self.current = False, None
-            self.queue.task_done()
+            self.queue.done(job)
             try:
                 self.settle(job)
                 if job.seen:
@@ -842,7 +835,9 @@ def main() -> None:
         log.info("picked up %d job(s) from before the restart", resumed)
     if engine.enabled() and suggestions.enabled():
         threading.Thread(target=suggestions.worker, args=(bot,), daemon=True, name="suggestions").start()
-    threading.Thread(target=bot.worker, daemon=True, name="jobs").start()
+    for n in range(bot.queue.size):
+        threading.Thread(target=bot.worker, daemon=True, name=f"jobs-{n + 1}").start()
+    log.info("%d requests at the same time", bot.queue.size)
     threading.Thread(target=bot.pulse, daemon=True, name="pulse").start()
     threading.Thread(target=bot.film_worker, daemon=True, name="films").start()
     log.info("neat-content bot connecting over Socket Mode")

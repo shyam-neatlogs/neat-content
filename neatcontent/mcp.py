@@ -141,7 +141,7 @@ class Api:
         channel = channel or note.get("channel") or user
         ts = note.get("ts") or f"{time.time():.6f}"
         job_id = "job_" + secrets.token_hex(8)
-        ahead = self.bot.queue.qsize() + (1 if self.bot.busy else 0)
+        ahead, _ = self.bot.queue.ahead()
         self.store.run(lambda db: db.execute(
             "insert into mcp_jobs (id, at, user, channel, thread, ask, status, key, parent_key) values (?,?,?,?,?,?,?,?,?)",
             (job_id, time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), user, channel, thread or ts, ask, "queued",

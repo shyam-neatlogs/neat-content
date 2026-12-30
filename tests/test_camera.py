@@ -124,6 +124,26 @@ class CameraTests(Base):
         self.assertEqual([b.get("finish") for b in FakeLine.sent], [None, "show"])
         self.assertFalse(list(self.home.glob("films/*/plan-*.json")))
 
+    def test_two_recordings_take_turns_and_the_second_says_it_waits(self):
+        import threading
+        import time
+        self.bot = app.Bot(self.slack, self.home, agent(GO, {"finish": True}))
+        job, said, got = jobs.Job(channel="C1", thread="100.1", user="U1", text="record alerts"), [], []
+        camera.ONE.acquire()  # somebody else is recording
+        try:
+            second = threading.Thread(target=lambda: got.append(camera.take(self.bot, job, "alerts", self.home / "cam", "show", note=said.append)), daemon=True)
+            second.start()
+            end = time.time() + 5
+            while not said and time.time() < end:
+                time.sleep(0.01)
+            self.assertEqual(said, ["Wait for the Camera to finish another recording"])
+            self.assertEqual(FakeLine.sent, [])
+        finally:
+            camera.ONE.release()
+        second.join(10)
+        self.assertEqual(got[0]["file"].read_bytes(), b"clip")
+        self.assertFalse(camera.ONE.locked())
+
     def test_a_wrong_way_is_not_in_the_film(self):
         shot = base64.b64encode(b"jpg").decode()
         FakeLine.answers = [{"ok": False, "why": "I cannot find “New alert”.", "at": 1, "take": "t1", "views": [{"step": {"open": "/alerts"}, "at": 1, "shot": shot}], "page": {"url": "/alerts", "seen": ["button: Create monitor"]}}]
