@@ -26,6 +26,9 @@ class FakeSlack:
     def files_upload_v2(self, **kw):
         self.calls.append(("upload", kw))
 
+    def reactions_remove(self, **kw):
+        self.calls.append(("unreact", kw))
+
     thread = []
     fail_stream = False
 
@@ -395,15 +398,18 @@ class FollowTests(unittest.TestCase):
                         "user": "U2", "text": "2"})
         self.assertTrue(bot.queue.empty())
         bot.on_mention(dict(EVENT))  # a mention makes the bot follow the thread
-        bot.queue.get_nowait()
+        bot.settle(bot.queue.get_nowait())
         bot.queue.task_done()
         slack.calls.clear()
-        bot.on_message({"channel": "C1", "channel_type": "channel", "ts": "102.1", "thread_ts": "100.1",
+        bot.on_message({"type": "message", "channel": "C1", "channel_type": "channel", "ts": "102.1", "thread_ts": "100.1",
                         "user": "U2", "text": "lunch?"})
         job = bot.queue.queue[0]
         self.assertTrue(job.quiet)
-        self.assertFalse(slack.calls)  # no status, no "queued" for something maybe not for us
+        # a sign of life at once, and no message: it may not be for us
+        self.assertEqual([c[1].get("status") or c[1].get("name") for c in slack.calls], ["is thinking…", "eyes"])
         bot.work_one()
+        self.assertEqual([c[1]["status"] for c in slack.calls if c[0] == "api"][-1], "")  # nothing is left behind
+        self.assertEqual([c[1]["timestamp"] for c in slack.calls if c[0] == "unreact"], ["102.1"])
         self.assertFalse([c for c in slack.calls if c[0] == "post"])  # NOREPLY: silence
         # a tagged reply is left to app_mention, top-level messages are ignored
         bot.on_message({"channel": "C1", "channel_type": "channel", "ts": "103.1", "thread_ts": "100.1",
@@ -423,6 +429,59 @@ class FollowTests(unittest.TestCase):
         self.assertEqual(blocks[0]["title"]["text"], "1 · Stacked")
         self.assertEqual([e["text"]["text"] for e in blocks[2]["elements"]], ["1 · Stacked", "2 · Table"])
         self.assertNotIn("long words", json.dumps(blocks))
+
+
+class WaitingTests(unittest.TestCase):
+    """Nobody waits in front of a silent thread."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.home = Path(self.tmp.name)
+        os.environ["NEATCONTENT_ALLOWED_USERS"] = ""
+        self.slack = FakeSlack()
+        self.bot = app.Bot(self.slack, self.home, fake_claude(png=False))
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def statuses(self, thread):
+        return [c[1]["status"] for c in self.slack.calls if c[0] == "api" and c[1].get("thread_ts") == thread and "status" in c[1]]
+
+    def test_an_untagged_reply_behind_another_request_says_so_and_moves_up(self):
+        self.bot.on_mention(dict(EVENT))
+        self.bot.on_mention({**EVENT, "ts": "300.2", "thread_ts": "300.1"})
+        self.bot.on_mention({**EVENT, "ts": "200.2", "thread_ts": "200.1"}, quiet=True)
+        self.assertEqual(self.statuses("200.1"), ["has 2 requests to finish before yours…"])
+        self.bot.work_one()
+        self.assertEqual(self.statuses("200.1")[-1], "is finishing another request, yours is next…")
+        self.bot.work_one()
+        self.bot.work_one()
+        self.assertEqual(self.statuses("200.1")[-1], "")
+        self.assertFalse(self.bot.active)
+
+    def test_a_refresh_keeps_it_alive_and_never_brings_it_back(self):
+        self.bot.on_mention(dict(EVENT))
+        self.bot.show_all()
+        self.assertEqual(self.statuses("100.1"), ["is thinking…"] * 2)
+        self.bot.work_one()
+        self.slack.calls.clear()
+        self.bot.show_all()
+        self.assertFalse(self.slack.calls)
+
+    def test_a_failed_job_leaves_no_status_and_no_eyes(self):
+        def broken(*a, **kw):
+            raise RuntimeError("boom")
+        self.bot.runner = broken
+        self.bot.on_mention({**EVENT, "type": "app_mention"})
+        self.bot.work_one()
+        self.assertEqual(self.statuses("100.1")[-1], "")
+        self.assertEqual([c[0] for c in self.slack.calls if "react" in c[0]], ["react", "unreact"])
+        self.assertFalse(self.bot.active)
+
+    def test_status_lines_fit_slack(self):
+        from neatcontent import slackui
+        for line in [*slackui.LOADING, "is finishing another request, yours is next…", "has 99 requests to finish before yours…"]:
+            self.assertLessEqual(len(line), 50)
 
 
 class PlanStreamTests(unittest.TestCase):

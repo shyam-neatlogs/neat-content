@@ -26,6 +26,7 @@ from .store import Store
 log = logging.getLogger("neatcontent")
 
 QUEUED = "Queued. {n} ahead of this one."
+PULSE = 45.0  # seconds between refreshes of "is thinking…": Slack drops a status after two minutes
 NOT_ALLOWED = "Sorry, I only take requests from approved people for now."
 
 MAX_INPUT_FILES = 8
@@ -90,8 +91,59 @@ class Bot:
         self.store = Store(Path(home))
         if engine.enabled():
             engine.init(self.store)
+        self.active: dict[str, jobs.Job] = {}  # requests somebody is waiting on: queued or being worked on
+        self.current = None  # the one being worked on
+        self.showing = threading.RLock()  # a refresh must never bring back a status that was just cleared
         self.lock = threading.Lock()  # files more than one thread rewrites: following.json, a person's rules
         self.opener = urllib.request.build_opener(SlackOnly)
+
+    # ---- nobody waits in front of a silent thread --------------------------------------
+    @staticmethod
+    def key(job: jobs.Job) -> str:
+        return f"{job.channel}:{job.ts or job.thread}"
+
+    def show(self, job: jobs.Job) -> None:
+        """Under the thread: what is happening with this request right now."""
+        with self.showing:
+            if self.key(job) not in self.active:
+                return  # finished in the meantime
+            ui = slackui.ThreadUI(self.client, job, self.team or job.team)
+            if job is self.current:
+                ui.status()
+                return
+            with self.queue.mutex:
+                before = next((i for i, j in enumerate(self.queue.queue) if j is job), 0)
+            ahead = before + (1 if self.busy else 0)
+            if ahead:
+                text = "is finishing another request, yours is next…" if ahead == 1 else f"has {ahead} requests to finish before yours…"
+                ui.status(text, [text])
+            else:
+                ui.status()
+
+    def show_all(self) -> None:
+        for job in list(self.active.values()):
+            try:
+                self.show(job)
+            except Exception as error:
+                log.warning("could not refresh a status: %s", type(error).__name__)
+
+    def settle(self, job: jobs.Job, clear: bool = True) -> None:
+        """The answer is here (or on its way, clear=False): stop refreshing this request's status."""
+        with self.showing:
+            if self.active.pop(self.key(job), None) and clear:
+                slackui.ThreadUI(self.client, job, self.team or job.team).status("")
+
+    def look(self, job: jobs.Job, on: bool) -> None:
+        """Eyes on their message while we are on it: it shows in the channel too, with the thread closed."""
+        try:
+            (self.client.reactions_add if on else self.client.reactions_remove)(channel=job.channel, timestamp=job.ts, name="eyes")
+        except Exception as error:  # a reaction never blocks a job
+            log.info("eyes reaction: %s", slackui._err(error))
+
+    def pulse(self, every: float = PULSE) -> None:
+        while True:
+            time.sleep(every)
+            self.show_all()
 
     # ---- jobs survive a restart ------------------------------------------------------
     def pending_dir(self):
@@ -125,7 +177,11 @@ class Bot:
                                                  text="I was restarted while on this. Picking it up again now.")
                 except Exception:
                     pass
-            (self.films if job.kind in film.KINDS else self.queue).put(job)
+            if job.kind in film.KINDS:
+                self.films.put(job)
+                continue
+            self.active[self.key(job)] = job
+            self.queue.put(job)
         return len(files)
 
     # Called from the Slack event handler; must return fast.
@@ -145,6 +201,7 @@ class Bot:
         job = jobs.Job(channel=channel, thread=thread, user=user, text=event.get("text", ""), ts=ts)
         job.team = event.get("team") or event.get("user_team") or self.team
         job.quiet = quiet
+        job.seen = event.get("type") in ("message", "app_mention")  # a press on a button is not a message
         self.enqueue(job)
 
     def enqueue(self, job):
@@ -152,15 +209,17 @@ class Bot:
         ahead = self.queue.qsize() + (1 if self.busy else 0)
         channel, thread, quiet = job.channel, job.thread, job.quiet
         self.remember(job)  # first: the request is kept whatever Slack does next
+        self.active[self.key(job)] = job
         self.queue.put(job)
-        if quiet:
-            return  # stay silent until we know the message is for us
         try:
-            self.follow(channel, thread)
-            if ahead:  # only say something when the person would otherwise wait in silence
-                self.client.chat_postMessage(channel=channel, thread_ts=thread, text=QUEUED.format(n=ahead))
-            else:
-                slackui.ThreadUI(self.client, job, job.team).status()
+            if not quiet:
+                self.follow(channel, thread)
+                if ahead:
+                    self.client.chat_postMessage(channel=channel, thread_ts=thread, text=QUEUED.format(n=ahead))
+            # An untagged reply gets the same sign of life. It leaves nothing behind if it was not for us.
+            self.show(job)  # after the message: posting in a thread clears its status
+            if job.seen:
+                self.look(job, True)
         except Exception as error:
             log.warning("could not acknowledge the request: %s", type(error).__name__)
 
@@ -296,7 +355,7 @@ class Bot:
     # ---- jobs -----------------------------------------------------------------------
     def work_one(self) -> jobs.Result:
         job = self.queue.get()
-        self.busy = True
+        self.busy, self.current = True, job
         started = time.monotonic()
         done = threading.Event()
         result = None
@@ -314,8 +373,7 @@ class Bot:
             jobs.thread_dir(job, self.home).mkdir(parents=True, exist_ok=True)
             jobs.plain_dir(path.parent)
             ui = slackui.ThreadUI(self.client, job, self.team or job.team)
-            if not job.quiet:
-                ui.status()
+            ui.status()
 
             def watch():
                 seen = -1
@@ -348,6 +406,7 @@ class Bot:
                 plan = film.better(self, job, result, plan, path)
             done.set()
             watcher.join(timeout=5)
+            self.settle(job, clear=False)  # the reply clears it
             key = f"{job.channel}:{job.ts or job.thread}"
             if result.reply.strip() == jobs.NOREPLY and not result.files:
                 ui.status("")
@@ -407,8 +466,15 @@ class Bot:
                 except Exception:
                     log.exception("could not record the job's end")
             self.forget(job)
-            self.busy = False
+            self.busy, self.current = False, None
             self.queue.task_done()
+            try:
+                self.settle(job)
+                if job.seen:
+                    self.look(job, False)
+            except Exception:
+                log.exception("could not clear the status")
+            self.show_all()  # the others moved up one place
 
     def deliver(self, job: jobs.Job, result: jobs.Result, doc: dict | None = None) -> None:
         """The reply text is already in the thread (slackui.finish). Option images go only into the
@@ -777,6 +843,7 @@ def main() -> None:
     if engine.enabled() and suggestions.enabled():
         threading.Thread(target=suggestions.worker, args=(bot,), daemon=True, name="suggestions").start()
     threading.Thread(target=bot.worker, daemon=True, name="jobs").start()
+    threading.Thread(target=bot.pulse, daemon=True, name="pulse").start()
     threading.Thread(target=bot.film_worker, daemon=True, name="films").start()
     log.info("neat-content bot connecting over Socket Mode")
     SocketModeHandler(app, os.environ["SLACK_APP_TOKEN"]).start()

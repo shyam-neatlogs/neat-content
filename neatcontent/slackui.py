@@ -88,12 +88,12 @@ class ThreadUI:
         return self.client.api_call(method, json=body)
 
     # 1. status ------------------------------------------------------------------------
-    def status(self, text: str = "is thinking…") -> None:
+    def status(self, text: str = "is thinking…", loading: list | None = None) -> None:
         self.status_at = time.time()
         try:
             body = {"channel_id": self.job.channel, "thread_ts": self.job.thread, "status": text}
             if text:
-                body["loading_messages"] = LOADING
+                body["loading_messages"] = loading or LOADING
             self.call("assistant.threads.setStatus", **body)
         except Exception as error:
             log.info("status not shown here: %s", getattr(error, "response", {}) and error.response.get("error"))

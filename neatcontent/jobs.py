@@ -70,6 +70,7 @@ class Job:
     audience: str = "none"
     platform: str = ""
     company: bool = False
+    seen: bool = False  # their message carries our eyes reaction, to take off when we are done
     ref: str = ""  # set when the request came through MCP: the job id its caller polls
 
 
