@@ -1,9 +1,11 @@
 """The Camera: only our steps, only our site, nothing that changes anything; the clip or a plain reason comes back."""
 import base64
 import importlib.util
+import io
 import json
 import os
 import subprocess
+import urllib.error
 from pathlib import Path
 from unittest import TestCase, mock
 
@@ -17,6 +19,24 @@ ENV = {"NEATCONTENT_CAMERA_URL": "https://cam.example/?a37_token=x", "NEATCONTEN
 
 
 class ServiceTests(TestCase):
+    def test_a_sleeping_camera_gets_time_to_wake_and_is_asked_once(self):
+        calls, answers = [], [TimeoutError("The read operation timed out"), urllib.error.HTTPError("u", 503, "waking", {}, None), urllib.error.HTTPError("u", 404, "no page", {}, None)]
+        def opened(req, timeout):
+            calls.append(req.full_url)
+            if answers:
+                raise answers.pop(0)
+            return io.BytesIO(b"{}")
+        with mock.patch.dict(os.environ, {"NEATCONTENT_CAMERA_URL": "https://cam.example/?pass=1", "NEATCONTENT_CAMERA_SECRET": "s"}), mock.patch.object(camera.time, "sleep"):
+            line = camera.Line()
+            line.open = opened
+            self.assertEqual(line.call("/run", {}), b"{}")
+            self.assertEqual(calls, ["https://cam.example/?pass=1"] * 3 + ["https://cam.example/run"])
+            line = camera.Line()
+            line.open = mock.Mock(side_effect=urllib.error.HTTPError("u", 403, "no", {}, None))
+            with self.assertRaises(urllib.error.HTTPError):  # a closed door stays closed
+                line.call("/run", {})
+            self.assertEqual(line.open.call_count, 1)
+
     def test_only_our_steps_on_our_site(self):
         good = service.check([{"open": "/alerts"}, {"click": "New alert", "unsure": True}, {"type": "refund", "into": "Search"}, {"pause": 99}, {"click_row": 1}])
         self.assertEqual(good[0]["value"], "https://dev.neatlogs.com/alerts")
@@ -153,6 +173,19 @@ class CameraTests(Base):
         self.assertIn("People skip ads (https://x.example/a)", writer)
         self.assertNotIn("/etc/passwd", writer)
         self.assertEqual(FakeLine.sent[-1]["finish"], "full")
+
+    def test_a_recording_that_failed_is_tried_again_with_the_next_message(self):
+        ask, job = {"name": "New alert", "goal": "Show the alert types"}, jobs.Job(channel="C1", thread="100.1", user="U1", text="")
+        self.bot = app.Bot(self.slack, self.home)
+        folder = jobs.thread_dir(job, self.home)
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / "scout.json").write_text(json.dumps({"facts": [], "record": [ask]}))
+        with mock.patch.object(camera, "take", side_effect=camera.Trouble("The camera did not answer.")):
+            said = camera.for_film(self.bot, job, crew.recordings(job, self.home), None)
+        self.assertIn("Not recorded: Show the alert types", said)
+        self.assertIn("tried again", said)
+        self.assertEqual(crew.recordings(job, self.home), [ask])
+        self.assertEqual(crew.recordings(job, self.home), [])  # once per message, not for ever
 
     def test_only_the_scout_may_search_the_web(self):
         seen = []

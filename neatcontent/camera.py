@@ -25,6 +25,7 @@ from . import crew, edit, hear, jobs
 log = logging.getLogger("neatcontent.camera")
 
 STEP = "Camera: record the real product"
+WAKE = 150  # seconds for the camera machine to wake up
 TURNS, LIMIT, MOST = 7, 420, 2  # looks at a take, seconds for a take, takes for one film
 ASKS = re.compile(r"\b(?:re-?record|screen[- ]?record|record|capture|screen ?cast|screen ?shot|screen ?grab)\b(?! (?:label|deal|store))|"
                   r"\b(?:make|take|get|give|send|need|want|do)\b.{0,24}\b(?:recording|clip|screen ?cast|screen ?shot)s?\b", re.I)
@@ -52,15 +53,28 @@ class Line:
         self.open = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar())).open
         self.knocked = False
 
+    def knock(self, head: dict, limit: int) -> None:
+        """The machine may be asleep: the first knock wakes it, and we wait until somebody answers. Nothing is started by a knock."""
+        end = time.monotonic() + WAKE
+        while True:
+            try:
+                self.open(urllib.request.Request(self.link, headers=head), timeout=limit).read()
+                break
+            except urllib.error.HTTPError as error:
+                if error.code == 404:  # the service has no front page, and that is an answer too
+                    break
+                if error.code not in (502, 503, 504) or time.monotonic() > end:
+                    raise
+            except OSError:  # no answer yet
+                if time.monotonic() > end:
+                    raise
+            time.sleep(3)
+        self.knocked = True
+
     def call(self, path: str, body: dict | None = None, limit: int = 40) -> bytes:
         head = {"X-Camera-Secret": os.environ["NEATCONTENT_CAMERA_SECRET"], "Content-Type": "application/json", "User-Agent": "neat-content"}
         if not self.knocked and "?" in self.link:  # the pass in the link becomes a cookie
-            try:
-                self.open(urllib.request.Request(self.link, headers=head), timeout=limit).read()
-            except urllib.error.HTTPError as error:
-                if error.code != 404:  # the service has no front page, and that is an answer too
-                    raise
-            self.knocked = True
+            self.knock(head, limit)
         with self.open(urllib.request.Request(self.root + path, json.dumps(body).encode() if body is not None else None, head), timeout=limit) as r:
             return r.read()
 
@@ -226,7 +240,7 @@ def for_film(bot, job: jobs.Job, asks: list[dict], progress: Path | None) -> str
     """Fresh recordings for a film, put where attached files are, and what the writer needs to know about them."""
     if not ready() or not asks:
         return ""
-    ear, folder, rows = hear.Ear(progress, film=True, mark="c") if progress else None, jobs.thread_dir(job, Path(bot.home)), []
+    ear, folder, rows, failed = hear.Ear(progress, film=True, mark="c") if progress else None, jobs.thread_dir(job, Path(bot.home)), [], []
     note = (lambda text: ear.note(STEP, text)) if ear else lambda text: None
     for a in asks[:MOST]:
         goal = words(a.get("goal"), 400)
@@ -236,7 +250,8 @@ def for_film(bot, job: jobs.Job, asks: list[dict], progress: Path | None) -> str
         try:
             got = take(bot, job, goal, folder / "camera", "full", "", note)
         except Trouble as why:
-            rows.append(f"- Not recorded: {goal}. {why}")
+            rows.append(f"- Not recorded: {goal}. {why} It is tried again with their next message in this thread.")
+            failed.append(a)
             continue
         if got is None:
             continue
@@ -245,6 +260,8 @@ def for_film(bot, job: jobs.Job, asks: list[dict], progress: Path | None) -> str
         edit.contact_sheet(real)
         moments = "; ".join(f"at {p['at']} s \u201c{p['what']}\u201d {p['box']}" for p in got["places"][:12])
         rows.append(f"- inputs/{name}, {got['seconds']} seconds: {got['say'] or goal}. One picture every {edit.SHEET_EVERY} seconds of it: {real}.sheet.jpg. Moments, with their place for `look`: {moments}")
+    if failed:
+        crew.owed(job, Path(bot.home), failed)
     if not rows:
         return ""
     return ("\n\nRecorded for this film just now on our own test site. It is real and current, but it is test data: its numbers are nobody's results.\n" + "\n".join(rows))

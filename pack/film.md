@@ -120,8 +120,8 @@ you decide. For a plain wish you do not need them.
 - `kind`: `talk` (we see the speaker's whole mouth; they look at the other person, not at us), `action` (something moves; a `line` may play over it), `screen`, `card`, `end`.
 - `score` on a card: `{"before": "0 of 10", "after": "6 of 10", "before_label": "Before", "after_label": "After the fix"}`. Real numbers only.
 - `16:9` for LinkedIn, YouTube, X and the site, `9:16` for reels and shorts.
-- You cannot start a recording, and neither can a button: never offer one as a choice. When the one screen you need is missing, tell them to write
-  `record` and what to show in this thread, or to attach it.
+- You cannot start a recording yourself. When one you need was not recorded and it says it is tried again, offer that as a button. When nobody asked for that
+  screen yet, tell them to write `record` and what to show in this thread, or to attach it. Never offer a button for it.
 - `needs`: only what you cannot plan without. Most plans need nothing. Never ask what the thread already answers.
 
 ## A film led by screens

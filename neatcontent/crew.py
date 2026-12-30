@@ -311,3 +311,13 @@ def recordings(job: jobs.Job, home: Path) -> list[dict]:
     if asks:
         path.write_text(json.dumps(doc, indent=1))
     return [a for a in asks if a.get("goal")]
+
+
+def owed(job: jobs.Job, home: Path, asks: list[dict]) -> None:
+    """The Camera could not do these: the next message about this film tries them again."""
+    path = jobs.thread_dir(job, home) / "scout.json"
+    try:
+        doc = json.loads(path.read_text())
+    except (OSError, ValueError):
+        return
+    path.write_text(json.dumps(doc | {"record": asks}, indent=1))
