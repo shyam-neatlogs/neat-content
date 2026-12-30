@@ -1,0 +1,12 @@
+#!/bin/sh
+set -eu
+cd "$(dirname "$0")/.."
+export NEATCONTENT_HOME="${NEATCONTENT_HOME:-$HOME/neat-content/data}"
+exec .venv/bin/python -B -c '
+from agent37 import read_secrets
+import os
+for name, value in read_secrets().items():
+    if name in ("SLACK_BOT_TOKEN", "NEATCONTENT_ALLOWED_USERS"):
+        os.environ[name] = value
+from neatcontent.prepared_slack import main
+main()' "$@"
